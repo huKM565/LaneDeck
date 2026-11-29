@@ -39,12 +39,12 @@ class InstallerTest(unittest.TestCase):
         (self.root / "etc/ssl/certs/ca-certificates.crt").write_text("fixture\n")
         (self.root / "etc/os-release").write_text("ID=debian\n")
         (self.root / "proc/meminfo").write_text("MemAvailable: 2097152 kB\n")
-        installer = PROJECT / "deploy" / "install.sh"
+        installer = PROJECT / "install.sh"
         self.assertTrue(installer.is_file(), "missing Lanedeck installer")
         script = installer.read_text()
         self.assertIn("root=\n", script)
         shutil.copytree(PROJECT / "deploy", self.source / "deploy")
-        (self.source / "deploy" / "install.sh").write_text(script.replace("root=\n", f"root='{self.root}'\n", 1))
+        (self.source / "install.sh").write_text(script.replace("root=\n", f"root='{self.root}'\n", 1))
         shutil.copyfile(PROJECT / "requirements.txt", self.source / "requirements.txt")
         (self.source / "lanedeck").mkdir()
         (self.source / "lanedeck/__main__.py").write_text("print('release one')\n")
@@ -109,7 +109,7 @@ class InstallerTest(unittest.TestCase):
 
     def install(self, *args, success=True):
         result = subprocess.run(
-            ["bash", str(self.source / "deploy" / "install.sh"), *args],
+            ["bash", str(self.source / "install.sh"), *args],
             env=self.environment,
             stdin=subprocess.DEVNULL,
             capture_output=True,

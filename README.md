@@ -20,7 +20,7 @@ Telegram-бот для self-hosted VDS: поднимает и ведёт рел�
 На VDS — одна команда, скачает всё нужное сама (нужен root, Debian 12+ / Ubuntu 24.04+):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/install.sh | bash
 ```
 
 Скрипт спросит токен бота и ID владельца (ID можно пропустить — владельцем станет тот, кто первый напишет боту), скачает код из master, а готовые olcRTC и Xray — с `https://hukm565.github.io/LaneDeck` с проверкой SHA-256, тот же самый скрипт из архива продолжит установку локально (он же ручной установщик для офлайн-режима). Движок (olcRTC) живёт в репозитории `huKM565/MeetPipe`; его релизный workflow `.github/workflows/release.yml` по тегу `v*` собирает olcRTC под amd64/arm64, скачивает официальный Xray (сверка с официальными SHA-256) и выкладывает всё в релиз с `SHA256SUMS.txt`. Установщик берёт артефакты из `releases/latest/download` этого репозитория. Повторный запуск обновляет бота, сохраняя конфиг и БД. Флаги: `--no-bonding`, `--arch`, `--check`.
@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/
 ```sh
 git clone https://github.com/huKM565/lanedeck.git
 cd lanedeck
-sudo ./deploy/install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray
+sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray
 ```
 
 Можно одной командой с рабочей машины — `deploy/remote-install.sh` сам упакует проект, зальёт на сервер, скачает официальный Xray с проверкой SHA-256 и запустит установку:
@@ -47,13 +47,13 @@ BOT_TOKEN=... OWNER_ID=... LANEDECK_SSH_PASSWORD=... \
 Без бондинга (в файлах только отдельные серверы):
 
 ```sh
-sudo ./deploy/install.sh --olcrtc-bin /root/olcrtc --no-bonding
+sudo ./install.sh --olcrtc-bin /root/olcrtc --no-bonding
 ```
 
 Если в `/etc/olcrtc` уже лежат `bondmux.yaml` или `xray.json` от прежней настройки, установка не станет их перезаписывать и попросит сохранить UUID:
 
 ```sh
-sudo ./deploy/install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray --bond-uuid <uuid из bondmux.yaml>
+sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray --bond-uuid <uuid из bondmux.yaml>
 ```
 
 Скачиваемые по HTTPS бинарники проверяются по `--olcrtc-sha256` / `--xray-sha256`.
@@ -61,7 +61,7 @@ sudo ./deploy/install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray --bond-
 ## Удаление
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/uninstall.sh | bash
 ```
 
 Снимает юниты бота (`lanedeck`, `olcrtc-bondmux`, `olcrtc-xray`, все `olcrtc-room-*`) и удаляет `/opt/lanedeck`, `/etc/lanedeck`, `/var/lib/lanedeck`, `/etc/olcrtc/rooms`. Бинарники olcRTC и Xray остаются, если на них ссылается другой юнит. С `--purge-olcrtc` удаляются ещё `bondmux.yaml`, `xray.json` и пустой каталог `/etc/olcrtc`. Без `--yes` скрипт спрашивает подтверждение.
@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/
 ## Обновление
 
 ```sh
-sudo ./deploy/install.sh --upgrade
+sudo ./install.sh --upgrade
 ```
 
 Код и юниты обновляются, конфиг и база остаются на месте, бот перезапускается.

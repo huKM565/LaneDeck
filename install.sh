@@ -16,7 +16,7 @@ usage() {
     cat <<'EOF'
 Установка Lanedeck на VDS одной командой (запустить от root):
 
-  curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/install.sh | bash
 
 Код берётся из master этого репозитория, готовые бинарники olcRTC и Xray —
 из свежего релиза https://github.com/huKM565/MeetPipe (собирается GitHub Actions,
@@ -24,9 +24,9 @@ Xray сверяется с официальными SHA-256), при устан�
 
 Офлайн-режим (полная копия проекта уже на сервере):
 
-  sudo ./deploy/install.sh --olcrtc-bin PATH --xray-bin PATH
-  sudo ./deploy/install.sh --olcrtc-bin PATH --no-bonding
-  sudo ./deploy/install.sh --upgrade
+  sudo ./install.sh --olcrtc-bin PATH --xray-bin PATH
+  sudo ./install.sh --olcrtc-bin PATH --no-bonding
+  sudo ./install.sh --upgrade
 
   --arch amd64|arm64     архитектура сервера (по умолчанию определяется сама)
   --check                только скачать и проверить артефакты, ничего не устанавливая
@@ -111,7 +111,7 @@ if [ -f /etc/lanedeck/config.toml ]; then
     grep -qE '^bond_uuid = "[0-9a-fA-F-]{36}"' /etc/lanedeck/config.toml && upgrade_bonding=true
 fi
 
-installer=("$work/src/deploy/install.sh")
+installer=("$work/src/install.sh")
 olcrtc_sha=$(sum_for "olcrtc-linux-$arch")
 [ -n "$olcrtc_sha" ] || die "В SHA256SUMS нет olcrtc-linux-$arch."
 xray_zip=
@@ -175,7 +175,7 @@ fi
 installer_main() {
 
 root=
-source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 deploy_dir="$source_dir/deploy"
 app_home="$root/opt/lanedeck"
 config_dir="$root/etc/lanedeck"
@@ -542,7 +542,7 @@ for a in "$@"; do
     esac
 done
 if [ "$mode" = bootstrap ] && [ "$saw_upgrade" = true ] \
-        && [ -f "$(dirname -- "$0")/../lanedeck/__main__.py" ] && [ -f "$(dirname -- "$0")/../requirements.txt" ]; then
+        && [ -f "$(dirname -- "$0")/lanedeck/__main__.py" ] && [ -f "$(dirname -- "$0")/requirements.txt" ]; then
     mode=installer
 fi
 

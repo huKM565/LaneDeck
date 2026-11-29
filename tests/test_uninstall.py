@@ -54,7 +54,7 @@ class UninstallTest(unittest.TestCase):
 
     def run_uninstall(self, *args):
         result = subprocess.run(
-            ["bash", str(PROJECT / "deploy/uninstall.sh"), *args],
+            ["bash", str(PROJECT / "uninstall.sh"), *args],
             env=self.environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
