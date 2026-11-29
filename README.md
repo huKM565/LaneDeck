@@ -58,6 +58,14 @@ sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray --bond-uuid <u
 
 Скачиваемые по HTTPS бинарники проверяются по `--olcrtc-sha256` / `--xray-sha256`.
 
+## Удаление
+
+```sh
+curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/uninstall.sh | bash
+```
+
+Снимает юниты бота (`lanedeck`, `olcrtc-bondmux`, `olcrtc-xray`, все `olcrtc-room-*`) и удаляет `/opt/lanedeck`, `/etc/lanedeck`, `/var/lib/lanedeck`, `/etc/olcrtc/rooms`. Бинарники olcRTC и Xray остаются, если на них ссылается другой юнит. С `--purge-olcrtc` удаляются ещё `bondmux.yaml`, `xray.json` и пустой каталог `/etc/olcrtc`. Без `--yes` скрипт спрашивает подтверждение.
+
 ## Обновление
 
 ```sh
