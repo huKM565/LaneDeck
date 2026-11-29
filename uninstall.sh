@@ -15,23 +15,20 @@ usage() {
   curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/uninstall.sh | bash
 
   --yes               не спрашивать подтверждение
-  --purge-olcrtc      удалить также /etc/olcrtc/bondmux.yaml, xray.json и каталог /etc/olcrtc, если он опустеет
 
 Бот снимает свои systemd-юниты и все свои файлы: /opt/lanedeck, /etc/lanedeck,
-/var/lib/lanedeck, /etc/olcrtc/rooms. Бинарники /usr/local/bin/olcrtc и xray
-удаляются только если их больше не использует ни один systemd-юнит.
-Конфиги бондинга /etc/olcrtc/bondmux.yaml и xray.json удаляются только с
---purge-olcrtc.
+/var/lib/lanedeck, /etc/olcrtc/rooms, конфиги бондинга /etc/olcrtc/bondmux.yaml
+и xray.json (каталог /etc/olcrtc удаляется, если он опустел). Бинарники
+/usr/local/bin/olcrtc и xray удаляются только если их больше не использует ни
+один systemd-юнит — так установка не сносит чужие ретрансляторы olcRTC.
 EOF
 }
 
 yes=false
-purge=false
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
         --yes) yes=true ;;
-        --purge-olcrtc) purge=true ;;
         *) die "Неизвестный аргумент. См. --help." ;;
     esac
     shift
@@ -79,7 +76,9 @@ done
 for name in olcrtc xray; do
     [ -e "$engine_dir/$name" ] && printf '  %s/%s (если его больше никто не использует)\n' "$engine_dir" "$name"
 done
-[ "$purge" = true ] && printf '  %s/bondmux.yaml, xray.json\n' "$olcrtc_dir"
+for name in bondmux.yaml xray.json; do
+    [ -e "$olcrtc_dir/$name" ] && printf '  %s/%s\n' "$olcrtc_dir" "$name"
+done
 
 if [ "$yes" = false ]; then
     tty_in=/dev/stdin
@@ -113,9 +112,7 @@ for name in olcrtc xray; do
     fi
 done
 
-if [ "$purge" = true ]; then
-    rm -f -- "$olcrtc_dir/bondmux.yaml" "$olcrtc_dir/xray.json"
-    rmdir -- "$olcrtc_dir" 2>/dev/null || true
-fi
+rm -f -- "$olcrtc_dir/bondmux.yaml" "$olcrtc_dir/xray.json"
+rmdir -- "$olcrtc_dir" 2>/dev/null || true
 
 printf 'Lanedeck удалён.\n'

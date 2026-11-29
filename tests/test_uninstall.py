@@ -71,7 +71,8 @@ class UninstallTest(unittest.TestCase):
         self.assertTrue(foreign.is_file())
         self.assertTrue((self.root / "etc/olcrtc/vkcalls.yaml").is_file())
         self.assertTrue((self.root / "usr/local/bin/olcrtc").is_file())
-        self.assertTrue((self.root / "etc/olcrtc/bondmux.yaml").is_file())
+        self.assertFalse((self.root / "etc/olcrtc/bondmux.yaml").exists())
+        self.assertFalse((self.root / "etc/olcrtc/xray.json").exists())
         self.assertFalse((self.root / "usr/local/bin/xray").is_file())
         self.assertTrue((self.root / "etc/olcrtc").is_dir())
         for directory in ("opt/lanedeck", "etc/lanedeck", "var/lib/lanedeck", "etc/olcrtc/rooms"):
@@ -84,9 +85,9 @@ class UninstallTest(unittest.TestCase):
         )
         self.assertIn("daemon-reload", commands)
 
-    def test_purge_removes_bonding_config_and_empty_engine(self):
+    def test_removes_bonding_config_and_empty_engine_dir(self):
         self.installed()
-        self.run_uninstall("--yes", "--purge-olcrtc")
+        self.run_uninstall("--yes")
         self.assertFalse((self.root / "usr/local/bin/olcrtc").exists())
         self.assertFalse((self.root / "usr/local/bin/xray").exists())
         self.assertFalse((self.root / "etc/olcrtc").exists())
