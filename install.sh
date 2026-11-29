@@ -26,24 +26,14 @@ usage() {
 из свежего релиза https://github.com/huKM565/MeetPipe (собирается GitHub Actions,
 Xray сверяется с официальными SHA-256), при установке SHA-256 сверяются.
 
-Офлайн-режим (полная копия проекта уже на сервере):
-
-  sudo ./install.sh --olcrtc-bin PATH --xray-bin PATH
-  sudo ./install.sh --olcrtc-bin PATH --no-bonding
-  sudo ./install.sh --upgrade
+Флаги (все опциональны):
 
   --arch amd64|arm64     архитектура сервера (по умолчанию определяется сама)
   --check                только скачать и проверить артефакты, ничего не устанавливая
-  --olcrtc-bin PATH      готовый бинарник olcRTC (офлайн-режим)
-  --olcrtc-url HTTPS     ссылка на бинарник или zip olcRTC
-  --olcrtc-sha256 HEX    SHA-256 для olcRTC-источника
-  --xray-bin PATH        готовый бинарник Xray (офлайн-режим)
-  --xray-url HTTPS       ссылка на бинарник или zip Xray
-  --xray-sha256 HEX      SHA-256 для Xray-источника
-  --token TOKEN          токен Telegram-бота (скрытый ввод или LANEDECK_INSTALL_TOKEN)
-  --owner ID             Telegram ID владельца (Enter — первый написавший боту)
-  --jitsi HTTPS          инстанс Jitsi (флаг можно повторить)
-  --bond-uuid UUID       сохранить UUID уже настроенного бондинга (и при однострочной установке)
+  --token TOKEN          токен Telegram-бота (иначе спросит в терминале)
+  --owner ID             Telegram ID владельца (Enter — первым написавшим боту)
+  --jitsi HTTPS          инстанс Jitsi (можно повторить несколько раз)
+  --bond-uuid UUID       сохранить UUID уже настроенного бондинга
   --no-bonding           установить без BondMux и Xray
   --upgrade              обновить бота, сохранив конфиг и БД
 EOF
@@ -57,6 +47,7 @@ while [ "$#" -gt 0 ]; do
         -h|--help) usage; exit 0 ;;
         --check) check=true ;;
         --no-bonding) bonding=false ;;
+        --upgrade) : ;;
         --arch) [ "$#" -ge 2 ] && [ -n "$2" ] || die "Для --arch требуется значение."; arch=$2; shift ;;
         --bond-uuid|--token|--owner)
             [ "$#" -ge 2 ] && [ -n "$2" ] || die "Для $1 требуется значение."
@@ -188,9 +179,9 @@ fi
 
 printf '%s\n' 'Запускаю установщик: apt, Python venv и pip — это займёт пару минут, прогресс будет виден.'
 if [ "$upgrade" = true ]; then
-    bash "${installer[@]}"
+    LANEDECK_INTERNAL_INSTALLER=1 bash "${installer[@]}"
 else
-    LANEDECK_INSTALL_TOKEN="$token" LANEDECK_INSTALL_OWNER="$owner" bash "${installer[@]}"
+    LANEDECK_INSTALL_TOKEN="$token" LANEDECK_INSTALL_OWNER="$owner" LANEDECK_INTERNAL_INSTALLER=1 bash "${installer[@]}"
 fi
 if [ "$upgrade" = true ]; then
     printf 'Lanedeck обновлен.\n'
@@ -579,24 +570,7 @@ fi
 printf '%s\n' 'Lanedeck запущен.'
 }
 
-mode=bootstrap
-saw_upgrade=false
-saw_offline=false
-check_flag=false
-for a in "$@"; do
-    case "$a" in
-        --token|--owner|--jitsi|--bond-uuid|--olcrtc-bin|--olcrtc-url|--olcrtc-sha256|--xray-bin|--xray-url|--xray-sha256) saw_offline=true ;;
-        --check) check_flag=true ;;
-        --upgrade) saw_upgrade=true ;;
-    esac
-done
-if [ "$check_flag" = false ] \
-        && [ -f "$(dirname -- "$0")/lanedeck/__main__.py" ] && [ -f "$(dirname -- "$0")/requirements.txt" ] \
-        && { [ "$saw_upgrade" = true ] || [ "$saw_offline" = true ]; }; then
-    mode=installer
-fi
-
-if [ "$mode" = installer ]; then
+if [ "${LANEDECK_INTERNAL_INSTALLER:-}" = 1 ]; then
     installer_main "$@"
 else
     bootstrap_main "$@"

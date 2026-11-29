@@ -100,6 +100,7 @@ class InstallerTest(unittest.TestCase):
             "INSTALL_COMMANDS": str(self.commands),
             "INSTALL_TELEGRAM": str(self.telegram),
             "INSTALL_ENGINE": str(self.engine),
+            "LANEDECK_INTERNAL_INSTALLER": "1",
         }
 
     def write_stub(self, name, content):
