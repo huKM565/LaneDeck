@@ -98,8 +98,8 @@ if [ "$check" = true ]; then
     exit 0
 fi
 
-token=${LANEDECK_BOT_TOKEN:-}
-owner=${LANEDECK_OWNER_ID:-}
+token=${BOT_TOKEN:-}
+owner=${OWNER_ID:-}
 if [ "$upgrade" = false ]; then
     if [ -z "$token$owner" ] && [ ! -t 0 ] && [ -e /dev/tty ]; then
         exec < /dev/tty

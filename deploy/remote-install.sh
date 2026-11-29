@@ -13,7 +13,7 @@ usage() {
     cat <<'EOF'
 Установка Lanedeck на VDS одной командой с рабочей машины:
 
-  LANEDECK_BOT_TOKEN=... LANEDECK_OWNER_ID=... \
+  BOT_TOKEN=... OWNER_ID=... \
     ./deploy/remote-install.sh --olcrtc-bin PATH root@HOST
 
   --olcrtc-bin PATH   бинарник olcRTC для архитектуры сервера (или LANEDECK_OLCRTC_BIN)
@@ -23,8 +23,8 @@ usage() {
   -h, --help          показать справку
 
 Переменные окружения:
-  LANEDECK_BOT_TOKEN   токен Telegram-бота (не нужен с --upgrade)
-  LANEDECK_OWNER_ID    числовой Telegram ID владельца (не нужен с --upgrade)
+  BOT_TOKEN   токен Telegram-бота (не нужен с --upgrade)
+  OWNER_ID    числовой Telegram ID владельца (не нужен с --upgrade)
   LANEDECK_SSH_PASSWORD  пароль SSH; без неё используется ключ
 EOF
 }
@@ -63,9 +63,9 @@ done
 case "$arch" in amd64|arm64) ;; *) die "Поддерживаются amd64 и arm64." ;; esac
 if [ "$upgrade" = false ]; then
     [ -n "$olcrtc_bin" ] && [ -x "$olcrtc_bin" ] || die "Укажите --olcrtc-bin с бинарником olcRTC для $arch."
-    [ -n "${LANEDECK_BOT_TOKEN:-}" ] || die "Нужна переменная LANEDECK_BOT_TOKEN."
-    [ -n "${LANEDECK_OWNER_ID:-}" ] || die "Нужна переменная LANEDECK_OWNER_ID."
-    case "$LANEDECK_OWNER_ID" in *[!0-9]*) die "LANEDECK_OWNER_ID должен быть числом." ;; esac
+    [ -n "${BOT_TOKEN:-}" ] || die "Нужна переменная BOT_TOKEN."
+    [ -n "${OWNER_ID:-}" ] || die "Нужна переменная OWNER_ID."
+    case "$OWNER_ID" in *[!0-9]*) die "OWNER_ID должен быть числом." ;; esac
 fi
 
 askpass=
@@ -141,7 +141,7 @@ REMOTE
 if [ "$upgrade" = true ]; then
     printf '%s\nupgrade\n' "$remote_script" | run_ssh "$host" 'bash -s'
 elif [ "$bonding" = false ]; then
-    printf '%s\nno-bonding\n%s\n%s\n' "$remote_script" "$LANEDECK_BOT_TOKEN" "$LANEDECK_OWNER_ID" \
+    printf '%s\nno-bonding\n%s\n%s\n' "$remote_script" "$BOT_TOKEN" "$OWNER_ID" \
         | run_ssh "$host" 'bash -s'
 else
     case "$arch" in
@@ -153,7 +153,7 @@ else
         | awk -F'= ' '/^SHA2-256=/ {print $2; exit}')
     [ -n "$xray_sha" ] || die "Не удалось получить SHA-256 официального архива Xray."
     printf '%s\nbonding\n%s\n%s\n%s\n%s\n' "$remote_script" \
-        "$LANEDECK_BOT_TOKEN" "$LANEDECK_OWNER_ID" \
+        "$BOT_TOKEN" "$OWNER_ID" \
         "https://github.com/XTLS/Xray-core/releases/latest/download/$archive" "$xray_sha" \
         | run_ssh "$host" 'bash -s'
 fi

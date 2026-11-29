@@ -36,7 +36,7 @@ sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray
 Можно одной командой с рабочей машины — `deploy/remote-install.sh` сам упакует проект, зальёт на сервер, скачает официальный Xray с проверкой SHA-256 и запустит установку:
 
 ```sh
-LANEDECK_BOT_TOKEN=... LANEDECK_OWNER_ID=... LANEDECK_SSH_PASSWORD=... \
+BOT_TOKEN=... OWNER_ID=... LANEDECK_SSH_PASSWORD=... \
   ./deploy/remote-install.sh --olcrtc-bin /tmp/olcrtc-linux-amd64 root@<vds>
 ```
 
