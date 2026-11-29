@@ -4,6 +4,8 @@ umask 077
 
 code_url=https://codeload.github.com/huKM565/lanedeck/tar.gz/refs/heads/master
 asset_base=${LANEDECK_ASSET_BASE:-https://hukm565.github.io/LaneDeck}
+check=false
+bonding=true
 
 die() {
     printf 'Lanedeck: %s\n' "$*" >&2
