@@ -155,10 +155,12 @@ find_python() {
 apt_updated=false
 apt_install() {
     if [ "$apt_updated" = false ]; then
-        apt-get update || die "Не удалось обновить индекс пакетов apt."
+        printf '%s\n' 'apt: обновляю индекс пакетов...'
+        apt-get -o DPkg::Lock::Timeout=600 update || die "Не удалось обновить индекс пакетов apt."
         apt_updated=true
     fi
-    DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
+    printf 'apt: устанавливаю %s...\n' "$*"
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y "$@"
 }
 
 if ! find_python; then
@@ -253,7 +255,8 @@ prepare_artifact() {
     checksum=$4
     artifact="$stage/$name"
     if [ -n "$url" ]; then
-        curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+        printf 'Скачиваю %s: %s\n' "$name" "$url"
+        curl --proto '=https' --proto-redir '=https' --fail --show-error --location --progress-bar \
             --connect-timeout 15 --max-time 300 --output "$artifact" -- "$url" || die "Не удалось загрузить $name."
     else
         install -m 0755 -- "$local_bin" "$artifact"
@@ -293,14 +296,17 @@ if [ -n "$bond_uuid" ]; then
     fi
     timeout 15 "$stage/xray" run -test -config "$xray_config" >/dev/null || die "Xray не принял конфигурацию."
 fi
+printf '%s\n' 'Проверяю бота через Telegram API...'
 setup_config telegram "$stage/config.toml" getMe
 
+printf '%s\n' 'Создаю виртуальное окружение Python...'
 install -d -m 0755 "$app_home" "$app_home/releases"
 release=$(mktemp -d "$app_home/releases/release.XXXXXX")
 install -d -m 0755 "$release/app"
 cp -R -- "$source_dir/lanedeck" "$release/app/lanedeck"
 "$python" -m venv "$release/venv" || die "Не удалось создать Python venv."
-"$release/venv/bin/python" -m pip --disable-pip-version-check install -r "$source_dir/requirements.txt" || die "Не удалось установить зависимости Python."
+printf '%s\n' 'Ставлю Python-зависимости (aiogram и компания)...'
+"$release/venv/bin/python" -m pip --disable-pip-version-check --timeout 30 --retries 3 install -r "$source_dir/requirements.txt" || die "Не удалось установить зависимости Python."
 (cd "$release/app" && "$release/venv/bin/python" -m lanedeck --help >/dev/null) || die "Не удалось запустить Lanedeck."
 
 if ! getent group olcrtc >/dev/null; then
@@ -361,6 +367,7 @@ start_bot() {
     fi
 }
 
+printf '%s\n' 'Запускаю lanedeck.service...'
 if ! start_bot || ! systemctl is-active --quiet lanedeck.service; then
     if [ -n "$previous_release" ]; then
         switch_release "$previous_release"
@@ -374,6 +381,7 @@ case "$previous_release" in
     "$app_home"/releases/release.??????) rm -rf -- "$previous_release" ;;
 esac
 
+printf '%s\n' 'Отправляю проверочное сообщение владельцу...'
 if [ "$upgrade" = false ] && ! setup_config telegram "$stage/config.toml" sendMessage; then
     printf '%s\n' 'Откройте личный чат с ботом и отправьте /start для проверки.' >&2
 fi

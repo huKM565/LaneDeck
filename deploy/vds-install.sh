@@ -51,14 +51,16 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' 0
 
 down() {
-    curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 -o "$2" -- "$1" \
+    printf 'Скачиваю %s\n' "$3"
+    curl -fSL --progress-bar --retry 3 --connect-timeout 15 --max-time 600 -o "$2" -- "$1" \
         || die "Не удалось скачать $3."
 }
 
 if [ "$check" = false ] && ! command -v curl >/dev/null; then
     command -v apt-get >/dev/null || die "Нужен curl или apt-get."
-    apt-get update -qq || die "Не удалось обновить индекс пакетов."
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl || die "Не удалось установить curl."
+    printf '%s\n' 'apt: устанавливаю curl...'
+    apt-get -o DPkg::Lock::Timeout=600 update -qq || die "Не удалось обновить индекс пакетов."
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -qq curl || die "Не удалось установить curl."
 fi
 
 mkdir -p "$work/src"
@@ -72,7 +74,7 @@ installer=("$work/src/install.sh")
 if [ "$upgrade" = true ]; then
     installer+=(--upgrade)
 else
-    down "$base/olcrtc-linux-$arch" "$work/olcrtc" "olcRTC для $arch"
+    down "$base/olcrtc-linux-$arch" "$work/olcrtc" "olcRTC для $arch (~50 МБ)"
     down "$base/SHA256SUMS.txt" "$work/SHA256SUMS.txt" SHA256SUMS.txt
     olcrtc_sha=$(awk -v f="olcrtc-linux-$arch" '$2 == f { print $1; exit }' "$work/SHA256SUMS.txt")
     [ -n "$olcrtc_sha" ] || die "В SHA256SUMS нет olcrtc-linux-$arch."
@@ -115,5 +117,6 @@ if [ "$upgrade" = false ]; then
     fi
 fi
 
+printf '%s\n' 'Запускаю установщик: apt, Python venv и pip — это займёт 2-5 минут, прогресс будет виден.'
 LANEDECK_INSTALL_TOKEN="$token" LANEDECK_INSTALL_OWNER="$owner" bash "${installer[@]}"
 printf 'Lanedeck установлен. Откройте личный чат с ботом и отправьте /start.\n'
