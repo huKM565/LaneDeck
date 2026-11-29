@@ -2,7 +2,7 @@
 set -euo pipefail
 
 code_url=https://codeload.github.com/huKM565/lanedeck/tar.gz/refs/heads/master
-asset_base=${LANEDECK_ASSET_BASE:-https://hukm565.github.io/lanedeck}
+asset_base=${LANEDECK_ASSET_BASE:-https://hukm565.github.io/LaneDeck}
 
 die() {
     printf 'Lanedeck: %s\n' "$*" >&2
@@ -16,7 +16,7 @@ usage() {
   curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/vds-install.sh | bash
 
 Код берётся из master репозитория, готовые бинарники olcRTC и Xray — со
-страницы репозитория https://hukm565.github.io/lanedeck (публикуется GitHub Actions
+страницы репозитория https://hukm565.github.io/LaneDeck (публикуется GitHub Actions
 с проверкой официальных SHA-256) с обязательной сверкой SHA-256 при установке.
 
   --arch amd64|arm64   архитектура сервера (по умолчанию определяется сама)
