@@ -46,6 +46,7 @@ class RoomSetup(StatesGroup):
     platform = State()
     count = State()
     vk_link = State()
+    jazz_link = State()
 
 
 class KeySetup(StatesGroup):
@@ -191,6 +192,7 @@ class TelegramUI:
         self.router.message.register(self.room_name, RoomSetup.name, plain_text)
         self.router.message.register(self.room_count, RoomSetup.count, plain_text)
         self.router.message.register(self.vk_link, RoomSetup.vk_link, plain_text)
+        self.router.message.register(self.jazz_link, RoomSetup.jazz_link, plain_text)
         self.router.message.register(self.key_name, KeySetup.name, plain_text)
         self.router.message.register(self.unrecognized)
 
@@ -458,7 +460,10 @@ class TelegramUI:
                 await render(event, "💬 <b>VK Calls</b>\n\nСоздайте звонок в VK и пришлите ссылку для подключения.",
                              [[button("✖️ Отмена", "cancel", token=token), button("🏠 Меню", "home")]])
             else:
-                await self.ask_room_count(event, state, platform, token)
+                await state.update_data(room_platform=platform)
+                await state.set_state(RoomSetup.jazz_link)
+                await render(event, "🎷 <b>SaluteJazz</b>\n\nSaluteJazz больше не создаёт встречи анонимно. Создайте встречу в приложении SaluteJazz и пришлите её код и пароль в формате <code>код:пароль</code>.",
+                             [[button("✖️ Отмена", "cancel", token=token), button("🏠 Меню", "home")]])
         elif action == "count":
             await self.select_room_count(event, state, callback_data.target)
         elif action == "jitsi":
@@ -483,6 +488,10 @@ class TelegramUI:
     async def vk_link(self, event: Message, state: FSMContext) -> None:
         data = await state.get_data()
         await self.submit_room(event, state, data["room_name"], "vkcalls", event.text.strip())
+
+    async def jazz_link(self, event: Message, state: FSMContext) -> None:
+        data = await state.get_data()
+        await self.submit_room(event, state, data["room_name"], "salutejazz", event.text.strip())
 
     async def ask_room_count(self, event: Message | CallbackQuery, state: FSMContext, platform: str, token: str) -> None:
         await state.update_data(room_platform=platform)

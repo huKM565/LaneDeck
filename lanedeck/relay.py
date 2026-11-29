@@ -161,7 +161,10 @@ class RelayManager:
         if platform == "jitsi":
             return await self._jitsi_reference(reference)
         if platform == "salutejazz":
-            return await self._generate_salutejazz()
+            reference = reference.strip() if reference else ""
+            if not JAZZ_ROOM.fullmatch(reference):
+                raise ValueError("Пришлите код и пароль встречи в формате код:пароль.")
+            return reference
         raise ValueError("Неизвестная платформа.")
 
     async def _jitsi_reference(self, reference: str | None) -> str:
@@ -190,28 +193,6 @@ class RelayManager:
             raise RelayError(f"Jitsi-инстанс ответил HTTP {status}.")
         return f"{base}/meeting-{secrets.token_hex(8)}"
 
-    async def _generate_salutejazz(self) -> str:
-        config = {
-            "mode": "gen", "auth": {"provider": "salutejazz"},
-            "gen": {"amount": 1}, "net": {"dns": DNS},
-        }
-        try:
-            with tempfile.TemporaryDirectory(prefix="lanedeck-gen-") as directory:
-                path = Path(directory) / "gen.yaml"
-                _atomic_write(path, _json_yaml(config), 0o600)
-                for attempt in range(5):
-                    try:
-                        code, output = await _run_command(str(self.settings.olcrtc_bin), str(path), timeout=40)
-                    except RelayError:
-                        code, output = 1, ""
-                    rooms = [line for line in output.splitlines() if JAZZ_ROOM.fullmatch(line)]
-                    if code == 0 and len(rooms) == 1:
-                        return rooms[0]
-                    if attempt < 4:
-                        await asyncio.sleep(2)
-        except OSError:
-            raise RelayError("Не удалось подготовить конфигурацию SaluteJazz.") from None
-        raise RelayError("olcRTC не вернул действительную комнату SaluteJazz после пяти попыток.")
 
     def _paths(self, room: Room) -> tuple[Path, Path, Path]:
         if not SLUG.fullmatch(room.slug):

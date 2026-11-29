@@ -247,7 +247,7 @@ def test_room_wizard_uses_configured_jitsi_instance_and_default_name():
     asyncio.run(scenario())
 
 
-def test_room_batch_creates_named_rooms_for_salutejazz():
+def test_room_batch_creates_named_rooms_for_jitsi():
     created = []
     counter = iter(range(1, 100))
 
@@ -255,17 +255,43 @@ def test_room_batch_creates_named_rooms_for_salutejazz():
         created.append((name, platform, reference))
         return room(next(counter), platform=platform, reference="ref")
 
-    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=lambda: []))
+    chat = OwnerChat(SimpleNamespace(
+        create_room=create_room, list_rooms=lambda: [],
+        settings=SimpleNamespace(bonding=False, jitsi=["https://meet99.example"]),
+    ))
 
     async def scenario():
         await chat.open("Комнаты")
         await chat.click("Добавить комнату")
         await chat.message("Пачка")
-        await chat.click("SaluteJazz")
-        await chat.message("abc")
-        await chat.message("25")
+        await chat.click("Mamba / Jitsi")
         await chat.message("3")
-        assert created == [("Пачка-1", "salutejazz", None), ("Пачка-2", "salutejazz", None), ("Пачка-3", "salutejazz", None)]
+        count_message = list(chat.session.messages.values())[-1]
+        instance = chat.button("https://meet99.example", count_message)
+        await chat.callback(instance, message=count_message)
+        assert created == [("Пачка-1", "jitsi", "https://meet99.example"),
+                           ("Пачка-2", "jitsi", "https://meet99.example"),
+                           ("Пачка-3", "jitsi", "https://meet99.example")]
+
+    asyncio.run(scenario())
+
+
+def test_salutejazz_asks_for_existing_meeting_code_and_password():
+    created = []
+
+    async def create_room(name, platform, reference):
+        created.append((name, platform, reference))
+        return room(1, platform=platform, reference=reference)
+
+    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=lambda: []))
+
+    async def scenario():
+        await chat.open("Комнаты")
+        await chat.click("Добавить комнату")
+        await chat.message("Jazz")
+        await chat.click("SaluteJazz")
+        await chat.message("abcd:passw1")
+        assert created == [("Jazz", "salutejazz", "abcd:passw1")]
 
     asyncio.run(scenario())
 
@@ -411,17 +437,23 @@ def test_room_count_can_be_chosen_with_buttons_and_stale_choices_are_rejected():
         created.append((name, platform, reference))
         return room(len(created), platform=platform, reference='room')
 
-    chat = OwnerChat(SimpleNamespace(create_room=create_room))
+    chat = OwnerChat(SimpleNamespace(
+        create_room=create_room,
+        settings=SimpleNamespace(bonding=False, jitsi=['https://meet11.example']),
+    ))
 
     async def scenario():
         await chat.open('Комнаты')
         await chat.click('Добавить комнату')
         await chat.message('Группа')
-        await chat.click('SaluteJazz')
+        await chat.click('Mamba / Jitsi')
         count_message = list(chat.session.messages.values())[-1]
         four = chat.button('4', count_message)
         await chat.callback(four, message=count_message)
-        assert created == [(f'Группа-{number}', 'salutejazz', None) for number in range(1, 5)]
+        instance_message = list(chat.session.messages.values())[-1]
+        instance = chat.button('https://meet11.example', instance_message)
+        await chat.callback(instance, message=instance_message)
+        assert created == [(f'Группа-{number}', 'jitsi', 'https://meet11.example') for number in range(1, 5)]
         await chat.callback(four, message=count_message)
         assert len(created) == 4
 
@@ -519,7 +551,7 @@ def test_room_count_callback_enforces_limit():
         await chat.open('Комнаты')
         await chat.click('Добавить комнату')
         await chat.message('Комната')
-        await chat.click('SaluteJazz')
+        await chat.click('Mamba / Jitsi')
         message = list(chat.session.messages.values())[-1]
         choice = Action.unpack(chat.button('4', message))
         choice.target = 21

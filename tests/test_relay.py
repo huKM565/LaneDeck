@@ -225,18 +225,11 @@ class RelayManagerTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "403"):
                 await self.manager.room_reference("jitsi", "https://meet.example")
 
-    async def test_gen_executes_olcrtc_and_selects_the_single_valid_room(self):
-        self.olcrtc.write_text(
-            f"#!{sys.executable}\n"
-            "import json, sys\n"
-            "with open(sys.argv[1]) as f: config = json.load(f)\n"
-            "assert config == {'mode': 'gen', 'auth': {'provider': 'salutejazz'}, "
-            "'gen': {'amount': 1}, 'net': {'dns': '1.1.1.1:53'}}\n"
-            "print('diagnostic: ignored')\n"
-            "print('abc1:def2')\n"
-        )
-        self.olcrtc.chmod(0o755)
-        self.assertEqual(await self.manager.room_reference("salutejazz", None), "abc1:def2")
+    async def test_salutejazz_reference_is_validated_without_generation(self):
+        self.assertEqual(await self.manager.room_reference("salutejazz", " abcd:passw1 "), "abcd:passw1")
+        for invalid in (None, "", "sh:passw1", "abcd:ps1", "ab cd:passw1", "abcd:", ":passw1", "ABCD:passw1", "abcd passw1"):
+            with self.assertRaises(ValueError):
+                await self.manager.room_reference("salutejazz", invalid)
 
     async def test_bonding_enables_both_configured_loopback_services(self):
         await self.manager.start_bonding()
