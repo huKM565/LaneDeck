@@ -47,39 +47,38 @@ class SubscriptionTest(unittest.TestCase):
 
         self.assertTrue(text.startswith("#name: Один\n#update: "))
         entries = bond_entries(text)
-        self.assertEqual(2, len(entries))
+        self.assertEqual(1, len(entries))
         self.assertEqual(f"olcrtc://jitsi?datachannel@https://meet.mamba.group/olcrtc-1#{SECRET}", entries[0]["uri"])
         self.assertEqual(UUID, field(entries[0], "bond-vless").split("@")[0].split("//")[1])
         self.assertEqual("1", field(entries[0], "bond-active"))
         self.assertNotIn("##rooms:", text)
-        self.assertEqual("Комната 1", field(entries[1], "name"))
-        self.assertNotIn("bond-vless", " ".join(entries[1]["fields"]))
+        self.assertEqual("Один — Jitsi 1x", field(entries[0], "name"))
 
     def test_five_rooms_share_one_bond_and_keep_every_path(self):
         rooms = [room(number) for number in range(1, 6)]
         text = render("Пять", SECRET, rooms, UUID).decode()
         entries = bond_entries(text)
 
-        self.assertEqual(6, len(entries))
+        self.assertEqual(1, len(entries))
         self.assertEqual("5", field(entries[0], "bond-active"))
         self.assertEqual(
             ", ".join(item.room_ref for item in rooms[1:]),
             field(entries[0], "rooms"),
         )
         self.assertEqual("Пять — Jitsi 5x", field(entries[0], "name"))
-        self.assertEqual([item.room_ref for item in rooms], [entry["uri"].split("@")[-1].split("#")[0] for entry in entries[1:]])
+        self.assertEqual(1, sum(line.startswith("olcrtc://") for line in text.splitlines()))
 
     def test_one_thousand_rooms_stay_in_the_bond(self):
         rooms = [room(number) for number in range(1, 1001)]
         text = render("Тысяча", SECRET, rooms, UUID).decode()
         entries = bond_entries(text)
 
-        self.assertEqual(1001, len(entries))
+        self.assertEqual(1, len(entries))
         self.assertEqual("1000", field(entries[0], "bond-active"))
         listed = field(entries[0], "rooms").split(", ")
         self.assertEqual(999, len(listed))
         self.assertEqual(rooms[-1].room_ref, listed[-1])
-        self.assertEqual(len(rooms), sum(line.startswith("olcrtc://") for line in text.splitlines()) - 1)
+        self.assertEqual(1, sum(line.startswith("olcrtc://") for line in text.splitlines()))
 
     def test_providers_are_bonded_separately(self):
         rooms = [room(1), room(2), room(3), room(4, "vkcalls", "vp8channel"), room(5, "vkcalls", "vp8channel")]
@@ -93,8 +92,7 @@ class SubscriptionTest(unittest.TestCase):
         self.assertTrue(bonds[1]["uri"].startswith("olcrtc://vkcalls?vp8channel@"))
         self.assertEqual("2", field(bonds[1], "bond-active"))
         self.assertEqual(rooms[4].room_ref, field(bonds[1], "rooms"))
-        separate = [entry for entry in entries if "bond-vless" not in " ".join(entry["fields"])]
-        self.assertEqual([item.room_ref for item in rooms], [entry["uri"].split("@")[-1].split("#")[0] for entry in separate])
+        self.assertEqual(2, len(entries))
 
     def test_salutejazz_codes_survive_the_round_trip(self):
         entries = bond_entries(render("Сбер", SECRET, [room(8, "salutejazz")], UUID).decode())

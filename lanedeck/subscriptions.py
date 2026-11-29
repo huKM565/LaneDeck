@@ -28,8 +28,9 @@ def render(name: str, secret: str, rooms: list[Room], bond_uuid: str | None) -> 
                 f"##bond-active: {len(group)}",
                 "",
             ])
-    for room in rooms:
-        lines.extend([room_uri(room, secret), f"##name: {room.name}", f"##group: {name}", ""])
+    if not bond_uuid:
+        for room in rooms:
+            lines.extend([room_uri(room, secret), f"##name: {room.name}", f"##group: {name}", ""])
     return "\n".join(lines).encode()
 
 
