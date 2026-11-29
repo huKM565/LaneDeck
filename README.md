@@ -20,10 +20,10 @@ Telegram-бот для self-hosted VDS: поднимает и ведёт рел�
 На VDS — одна команда, скачает всё нужное сама (нужен root, Debian 12+ / Ubuntu 24.04+):
 
 ```sh
-curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/vds-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/vds-install.sh | bash
 ```
 
-Скрипт спросит токен бота и ID владельца, скачает olcRTC из релиза (с проверкой SHA-256) и официальный Xray, затем запустит внутренний `install.sh` из архива (он же ручной установщик для офлайн-режима). Повторный запуск обновляет бота, сохраняя конфиг и БД. Флаги: `--no-bonding`, `--arch`, `--check`.
+Скрипт спросит токен бота и ID владельца (ID можно пропустить — владельцем станет тот, кто первый напишет боту), скачает код из master, а готовые olcRTC и Xray — с `https://hukm565.github.io/lanedeck` с проверкой SHA-256, затем запустит внутренний `install.sh` из архива (он же ручной установщик для офлайн-режима). Бинарники на страницу публикует workflow `.github/workflows/publish.yml`: olcRTC собирается из форка `huKM565/olcrtc` (ветка main), Xray скачивается с официального GitHub и сверяется с официальными SHA-256 — релизы GitHub не используются вообще. Повторный запуск обновляет бота, сохраняя конфиг и БД. Флаги: `--no-bonding`, `--arch`, `--check`.
 
 Вручную из каталога проекта:
 
@@ -61,7 +61,7 @@ sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray --bond-uuid <u
 ## Удаление
 
 ```sh
-curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/uninstall.sh | bash
 ```
 
 Снимает юниты бота (`lanedeck`, `olcrtc-bondmux`, `olcrtc-xray`, все `olcrtc-room-*`) и удаляет `/opt/lanedeck`, `/etc/lanedeck`, `/var/lib/lanedeck`, `/etc/olcrtc/rooms`. Бинарники olcRTC и Xray остаются, если на них ссылается другой юнит. С `--purge-olcrtc` удаляются ещё `bondmux.yaml`, `xray.json` и пустой каталог `/etc/olcrtc`. Без `--yes` скрипт спрашивает подтверждение.

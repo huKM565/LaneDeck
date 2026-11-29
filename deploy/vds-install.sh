@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-base=https://github.com/huKM565/lanedeck/releases/latest/download
+code_url=https://codeload.github.com/huKM565/lanedeck/tar.gz/refs/heads/master
+asset_base=${LANEDECK_ASSET_BASE:-https://hukm565.github.io/lanedeck}
 
 die() {
     printf 'Lanedeck: %s\n' "$*" >&2
@@ -12,7 +13,11 @@ usage() {
     cat <<'EOF'
 Установка Lanedeck на VDS одной командой (запустить от root):
 
-  curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/vds-install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/vds-install.sh | bash
+
+Код берётся из master репозитория, готовые бинарники olcRTC и Xray — со
+страницы репозитория https://hukm565.github.io/lanedeck (публикуется GitHub Actions
+с проверкой официальных SHA-256) с обязательной сверкой SHA-256 при установке.
 
   --arch amd64|arm64   архитектура сервера (по умолчанию определяется сама)
   --no-bonding         установить без BondMux и Xray
@@ -44,7 +49,7 @@ fi
 case "$arch" in amd64|arm64) ;; *) die "Поддерживаются amd64 и arm64." ;; esac
 
 if [ "$check" = false ] && [ "$(id -u)" != 0 ]; then
-    die "Запустите от root: curl ... | bash"
+    die "Запустите от root."
 fi
 
 work=$(mktemp -d)
@@ -64,40 +69,54 @@ if [ "$check" = false ] && ! command -v curl >/dev/null; then
 fi
 
 mkdir -p "$work/src"
-down "$base/lanedeck.tar.gz" "$work/src/lanedeck.tar.gz" lanedeck.tar.gz
-tar xzf "$work/src/lanedeck.tar.gz" -C "$work/src"
+down "$code_url" "$work/src/lanedeck.tar.gz" "код Lanedeck (master)"
+down "$asset_base/SHA256SUMS.txt" "$work/SHA256SUMS.txt" "список SHA-256"
+tar xzf "$work/src/lanedeck.tar.gz" -C "$work/src" --strip-components=1
+
+sum_for() {
+    awk -v f="$1" '$2 == f { print $1; exit }' "$work/SHA256SUMS.txt"
+}
+
+verify() {
+    expected=$(sum_for "$1")
+    [ -n "$expected" ] || die "В SHA256SUMS нет $1."
+    printf '%s  %s\n' "$expected" "$2" | sha256sum --check --status \
+        || die "SHA-256 файла $1 не совпадает."
+}
 
 upgrade=false
 [ -f /etc/lanedeck/config.toml ] && upgrade=true
 
 installer=("$work/src/install.sh")
+olcrtc_sha=
+xray_zip=
+xray_sha=
 if [ "$upgrade" = true ]; then
     installer+=(--upgrade)
 else
-    down "$base/olcrtc-linux-$arch" "$work/olcrtc" "olcRTC для $arch (~50 МБ)"
-    down "$base/SHA256SUMS.txt" "$work/SHA256SUMS.txt" SHA256SUMS.txt
-    olcrtc_sha=$(awk -v f="olcrtc-linux-$arch" '$2 == f { print $1; exit }' "$work/SHA256SUMS.txt")
+    olcrtc_sha=$(sum_for "olcrtc-linux-$arch")
     [ -n "$olcrtc_sha" ] || die "В SHA256SUMS нет olcrtc-linux-$arch."
-    printf '%s  %s\n' "$olcrtc_sha" "$work/olcrtc" | sha256sum --check --status \
-        || die "SHA-256 бинарника olcRTC не совпадает."
-    chmod 0755 "$work/olcrtc"
-    installer+=(--olcrtc-bin "$work/olcrtc" --olcrtc-sha256 "$olcrtc_sha")
-
     if [ "$bonding" = true ]; then
-        case "$arch" in amd64) zip=Xray-linux-64.zip ;; arm64) zip=Xray-linux-arm64-v8a.zip ;; esac
-        xray_sha=$(curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 \
-            "https://github.com/XTLS/Xray-core/releases/latest/download/$zip.dgst" \
-            | awk -F'= ' '/^SHA2-256=/ { print $2; exit }')
-        [ -n "$xray_sha" ] || die "Не удалось получить SHA-256 Xray."
-        installer+=(--xray-url "https://github.com/XTLS/Xray-core/releases/latest/download/$zip" --xray-sha256 "$xray_sha")
+        case "$arch" in amd64) xray_zip=Xray-linux-64.zip ;; arm64) xray_zip=Xray-linux-arm64-v8a.zip ;; esac
+        xray_sha=$(sum_for "$xray_zip")
+        [ -n "$xray_sha" ] || die "В SHA256SUMS нет $xray_zip."
+    fi
+    if [ "$check" = true ]; then
+        down "$asset_base/olcrtc-linux-$arch" "$work/olcrtc" "olcRTC для $arch (~50 МБ)"
+        verify "olcrtc-linux-$arch" "$work/olcrtc"
+        if [ -n "$xray_zip" ]; then
+            down "$asset_base/$xray_zip" "$work/xray.zip" "Xray для $arch"
+            verify "$xray_zip" "$work/xray.zip"
+        fi
+        printf 'Lanedeck: артефакты для %s скачаны и проверены.\n' "$arch"
+        exit 0
+    fi
+    installer+=(--olcrtc-url "$asset_base/olcrtc-linux-$arch" --olcrtc-sha256 "$olcrtc_sha")
+    if [ -n "$xray_zip" ]; then
+        installer+=(--xray-url "$asset_base/$xray_zip" --xray-sha256 "$xray_sha")
     else
         installer+=(--no-bonding)
     fi
-fi
-
-if [ "$check" = true ]; then
-    printf 'Lanedeck: артефакты для %s скачаны и проверены.\n' "$arch"
-    exit 0
 fi
 
 token=${BOT_TOKEN:-}
@@ -112,12 +131,11 @@ if [ "$upgrade" = false ]; then
         printf '\n'
     fi
     if [ -z "$owner" ]; then
-        printf 'ID владельца в Telegram (Enter — владельцем станет тот, кто первый напишет боту): '
+        printf 'ID владельца в Telegram: '
         IFS= read -r owner
     fi
-    owner=${owner:-0}
 fi
 
-printf '%s\n' 'Запускаю установщик: apt, Python venv и pip — это займёт 2-5 минут, прогресс будет виден.'
+printf '%s\n' 'Запускаю установщик: apt, Python venv и pip — это займёт пару минут, прогресс будет виден.'
 LANEDECK_INSTALL_TOKEN="$token" LANEDECK_INSTALL_OWNER="$owner" bash "${installer[@]}"
 printf 'Lanedeck установлен. Откройте личный чат с ботом и отправьте /start.\n'
