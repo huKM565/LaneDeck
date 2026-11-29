@@ -141,6 +141,29 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(self.commands.read_text().splitlines(), ["daemon-reload", "enable --now lanedeck.service", "is-active --quiet lanedeck.service"])
         self.assertEqual(self.telegram.read_text().splitlines(), ["getMe", "sendMessage"])
 
+    def test_existing_bonding_files_reuse_their_uuid(self):
+        bond_dir = self.root / "etc/olcrtc"
+        bond_dir.mkdir(parents=True)
+        uuid = "11111111-2222-3333-4444-555555555555"
+        (bond_dir / "bondmux.yaml").write_text(f"uuid: {uuid}\n")
+        (bond_dir / "xray.json").write_text(f'{{"client": "{uuid}"}}\n')
+        self.assertIn(f"переиспользую UUID бондинга {uuid}", self.fresh("--xray-bin", str(self.engine)).stderr)
+        config = tomllib.loads(self.config.read_text())
+        self.assertEqual(config["bond_uuid"], uuid)
+        self.assertIn(uuid, (bond_dir / "bondmux.yaml").read_text())
+        self.assertEqual(json.loads((bond_dir / "xray.json").read_text()), {"client": uuid})
+
+    def test_conflicting_existing_bonding_files_abort_install(self):
+        bond_dir = self.root / "etc/olcrtc"
+        bond_dir.mkdir(parents=True)
+        (bond_dir / "bondmux.yaml").write_text("uuid: 11111111-2222-3333-4444-555555555555\n")
+        (bond_dir / "xray.json").write_text('{"client": "22222222-2222-3333-4444-555555555555"}\n')
+        result = self.install(
+            "--token", TOKEN, "--owner", "12345", "--olcrtc-bin", str(self.engine),
+            "--xray-bin", str(self.engine), success=False,
+        )
+        self.assertIn("разные UUID", result.stderr)
+
     def test_upgrade_preserves_config_and_sqlite_and_restarts_only_the_bot(self):
         self.fresh("--no-bonding")
         config = self.config.read_bytes()
@@ -174,18 +197,17 @@ class InstallerTest(unittest.TestCase):
         )
         self.assertEqual((self.root / "usr/local/bin/olcrtc").read_bytes(), self.engine.read_bytes())
 
-    def test_fresh_install_refuses_existing_bonding_config_with_another_uuid(self):
+    def test_fresh_install_reuses_uuid_of_single_existing_bonding_file(self):
         existing_bonding = self.root / "etc/olcrtc/bondmux.yaml"
         existing_bonding.parent.mkdir()
         contents = 'uuids: ["00000000-0000-4000-8000-000000000000"]\n'
         existing_bonding.write_text(contents)
-        self.install(
-            "--token", TOKEN, "--owner", "12345", "--olcrtc-bin", str(self.engine),
-            "--xray-bin", str(self.engine), success=False,
-        )
+        self.fresh("--xray-bin", str(self.engine))
+        config = tomllib.loads(self.config.read_text())
+        self.assertEqual(config["bond_uuid"], "00000000-0000-4000-8000-000000000000")
         self.assertEqual(existing_bonding.read_text(), contents)
-        self.assertFalse(self.config.exists())
-        self.assertFalse(self.commands.exists())
+        xray = json.loads((self.root / "etc/olcrtc/xray.json").read_text())["inbounds"][0]
+        self.assertEqual(xray["settings"]["clients"][0]["id"], config["bond_uuid"])
 
     def test_fresh_install_keeps_the_existing_bonding_uuid_when_requested(self):
         existing_bonding = self.root / "etc/olcrtc/bondmux.yaml"

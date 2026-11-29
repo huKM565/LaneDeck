@@ -6,6 +6,10 @@ code_url=https://codeload.github.com/huKM565/lanedeck/tar.gz/refs/heads/master
 asset_base=${LANEDECK_ASSET_BASE:-https://github.com/huKM565/MeetPipe/releases/latest/download}
 check=false
 bonding=true
+bond_uuid_arg=
+token_arg=
+owner_arg=
+jitsi_args=()
 
 die() {
     printf 'Lanedeck: %s\n' "$*" >&2
@@ -39,7 +43,7 @@ Xray сверяется с официальными SHA-256), при устан�
   --token TOKEN          токен Telegram-бота (скрытый ввод или LANEDECK_INSTALL_TOKEN)
   --owner ID             Telegram ID владельца (Enter — первый написавший боту)
   --jitsi HTTPS          инстанс Jitsi (флаг можно повторить)
-  --bond-uuid UUID       сохранить UUID уже настроенного бондинга
+  --bond-uuid UUID       сохранить UUID уже настроенного бондинга (и при однострочной установке)
   --no-bonding           установить без BondMux и Xray
   --upgrade              обновить бота, сохранив конфиг и БД
 EOF
@@ -54,6 +58,22 @@ while [ "$#" -gt 0 ]; do
         --check) check=true ;;
         --no-bonding) bonding=false ;;
         --arch) [ "$#" -ge 2 ] && [ -n "$2" ] || die "Для --arch требуется значение."; arch=$2; shift ;;
+        --bond-uuid|--token|--owner)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die "Для $1 требуется значение."
+            case "$2" in --*) die "Для $1 требуется значение." ;; esac
+            case "$1" in
+                --bond-uuid) bond_uuid_arg=$2 ;;
+                --token) token_arg=$2 ;;
+                --owner) owner_arg=$2 ;;
+            esac
+            shift
+            ;;
+        --jitsi)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die "Для --jitsi требуется значение."
+            case "$2" in --*) die "Для --jitsi требуется значение." ;; esac
+            jitsi_args+=(--jitsi "$2")
+            shift
+            ;;
         *) die "Неизвестный аргумент. См. --help." ;;
     esac
     shift
@@ -141,9 +161,11 @@ elif [ "$upgrade" = false ]; then
     installer+=(--no-bonding)
 fi
 [ "$upgrade" = true ] && installer+=(--upgrade)
+[ -n "$bond_uuid_arg" ] && installer+=(--bond-uuid "$bond_uuid_arg")
+[ ${#jitsi_args[@]} -gt 0 ] && installer+=("${jitsi_args[@]}")
 
-token=${BOT_TOKEN:-}
-owner=${OWNER_ID:-}
+token=${BOT_TOKEN:-$token_arg}
+owner=${OWNER_ID:-$owner_arg}
 if [ "$upgrade" = false ]; then
     tty_in=/dev/stdin
     if [ ! -t 0 ] && [ -e /dev/tty ]; then
@@ -371,6 +393,25 @@ check_bonding_files() {
     done
 }
 
+if [ "$upgrade" = false ] && [ "$bonding" = true ] && [ -z "$requested_bond_uuid" ] \
+        && { [ -e "$olcrtc_dir/bondmux.yaml" ] || [ -e "$olcrtc_dir/xray.json" ]; }; then
+    existing=
+    for name in bondmux.yaml xray.json; do
+        file="$olcrtc_dir/$name"
+        [ -e "$file" ] || continue
+        found=$(bonding_file_uuid "$file")
+        if [ -z "$existing" ]; then
+            existing=$found
+        elif [ "$existing" != "$found" ]; then
+            die "В $olcrtc_dir файлы бондинга содержат разные UUID. Удалите их или укажите --bond-uuid."
+        fi
+    done
+    if [ -n "$existing" ] && [ "$(printf '%s\n' "$existing" | sed -n '$=')" -eq 1 ]; then
+        requested_bond_uuid=$existing
+        printf 'Lanedeck: переиспользую UUID бондинга %s из существующих файлов в %s.\n' "$existing" "$olcrtc_dir" >&2
+    fi
+fi
+
 if [ "$upgrade" = true ]; then
     install -m 0600 "$config_file" "$stage/config.toml"
 else
@@ -540,14 +581,18 @@ printf '%s\n' 'Lanedeck запущен.'
 
 mode=bootstrap
 saw_upgrade=false
+saw_offline=false
+check_flag=false
 for a in "$@"; do
     case "$a" in
-        --token|--owner|--jitsi|--bond-uuid|--olcrtc-bin|--olcrtc-url|--olcrtc-sha256|--xray-bin|--xray-url|--xray-sha256) mode=installer ;;
+        --token|--owner|--jitsi|--bond-uuid|--olcrtc-bin|--olcrtc-url|--olcrtc-sha256|--xray-bin|--xray-url|--xray-sha256) saw_offline=true ;;
+        --check) check_flag=true ;;
         --upgrade) saw_upgrade=true ;;
     esac
 done
-if [ "$mode" = bootstrap ] && [ "$saw_upgrade" = true ] \
-        && [ -f "$(dirname -- "$0")/lanedeck/__main__.py" ] && [ -f "$(dirname -- "$0")/requirements.txt" ]; then
+if [ "$check_flag" = false ] \
+        && [ -f "$(dirname -- "$0")/lanedeck/__main__.py" ] && [ -f "$(dirname -- "$0")/requirements.txt" ] \
+        && { [ "$saw_upgrade" = true ] || [ "$saw_offline" = true ]; }; then
     mode=installer
 fi
 
