@@ -20,10 +20,10 @@ Telegram-бот для self-hosted VDS: поднимает и ведёт рел�
 На VDS — одна команда, скачает всё нужное сама (нужен root, Debian 12+ / Ubuntu 24.04+):
 
 ```sh
-curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/vds-install.sh | bash
 ```
 
-Скрипт спросит токен бота и ID владельца, скачает olcRTC из релиза (с проверкой SHA-256) и официальный Xray, затем запустит `install.sh`. Повторный запуск обновляет бота, сохраняя конфиг и БД. Флаги: `--no-bonding`, `--arch`, `--check`.
+Скрипт спросит токен бота и ID владельца, скачает код из master, а готовые olcRTC и Xray — с `https://sub.hukm.dev/releases` с проверкой SHA-256, затем запустит `install.sh`. Зеркало бинарников обновляется командой `scp /tmp/release/{olcrtc-linux-amd64,olcrtc-linux-arm64,Xray-linux-64.zip,Xray-linux-arm64-v8a.zip} root@192.168.31.82:/var/www/ilyukhaline/releases/` после пересборки с пересчётом `SHA256SUMS.txt`. Повторный запуск обновляет бота, сохраняя конфиг и БД. Флаги: `--no-bonding`, `--arch`, `--check`.
 
 Вручную из каталога проекта:
 
@@ -61,7 +61,7 @@ sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray --bond-uuid <u
 ## Удаление
 
 ```sh
-curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/uninstall.sh | bash
 ```
 
 Снимает юниты бота (`lanedeck`, `olcrtc-bondmux`, `olcrtc-xray`, все `olcrtc-room-*`) и удаляет `/opt/lanedeck`, `/etc/lanedeck`, `/var/lib/lanedeck`, `/etc/olcrtc/rooms`. Бинарники olcRTC и Xray остаются, если на них ссылается другой юнит. С `--purge-olcrtc` удаляются ещё `bondmux.yaml`, `xray.json` и пустой каталог `/etc/olcrtc`. Без `--yes` скрипт спрашивает подтверждение.
