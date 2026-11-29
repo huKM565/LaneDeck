@@ -12,7 +12,7 @@ usage() {
     cat <<'EOF'
 Установка Lanedeck на VDS одной командой (запустить от root):
 
-  curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/vds-install.sh | bash
+  curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/install.sh | bash
 
   --arch amd64|arm64   архитектура сервера (по умолчанию определяется сама)
   --no-bonding         установить без BondMux и Xray
