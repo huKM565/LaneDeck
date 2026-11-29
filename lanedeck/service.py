@@ -1,0 +1,289 @@
+import asyncio
+import io
+import logging
+import re
+import secrets
+import weakref
+import zipfile
+from pathlib import Path
+
+from .models import AccessKey, Room, Settings, Traffic
+from .relay import StatsPortConflict
+from .store import Store
+from .subscriptions import PROVIDERS, render
+
+LOG = logging.getLogger(__name__)
+
+
+def clean_name(name: str) -> str:
+    if any(ord(char) < 32 or ord(char) == 127 for char in name) or len(name.strip()) > 120:
+        raise ValueError("Имя должно быть одной строкой длиной до 120 символов.")
+    return name.strip()
+
+
+def memory_warning() -> str:
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+            if line.startswith("MemAvailable:"):
+                available = int(line.split()[1]) // 1024
+                if available < 200:
+                    return f"Свободно {available} МиБ ОЗУ: комнате может не хватить памяти."
+                return ""
+    except (OSError, ValueError, IndexError):
+        return ""
+    return ""
+
+
+class Service:
+    def __init__(self, settings: Settings, store: Store, relay):
+        self.settings = settings
+        self.store = store
+        self.relay = relay
+        self._room_locks = weakref.WeakValueDictionary()
+        self._work = asyncio.Semaphore(settings.poll_concurrency)
+        self._bonding_lock = asyncio.Lock()
+        self._bonding_started = False
+
+    def _room_lock(self, room_id: int) -> asyncio.Lock:
+        lock = self._room_locks.get(room_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._room_locks[room_id] = lock
+        return lock
+
+    def list_rooms(self) -> list[Room]:
+        return self.store.rooms()
+
+    def get_room(self, room_id: int) -> Room:
+        return self.store.room(room_id)
+
+    async def create_room(self, name: str, platform: str, reference: str | None) -> Room:
+        name = clean_name(name)
+        if platform not in PROVIDERS:
+            raise ValueError("Провайдер не поддерживается.")
+        room_ref = await self.relay.room_reference(platform, reference)
+        slug = f"{platform}-{secrets.token_hex(16)}"
+        transport = "vp8channel" if platform == "vkcalls" else "datachannel"
+        port = self.relay.allocate_port(self.store.reserved_ports())
+        room = self.store.add_room(slug, name or slug, platform, room_ref, transport, port)
+        await self._reconcile_room(room.id)
+        return self.store.room(room.id)
+
+    async def change_room_state(self, room_id: int, running: bool) -> Room:
+        self.store.set_room_state(room_id, "start" if running else "stop")
+        await self._reconcile_room(room_id)
+        return self.store.room(room_id)
+
+    async def delete_room(self, room_id: int) -> None:
+        self.store.set_room_state(room_id, "delete")
+        await self._reconcile_room(room_id)
+        if self.store.room_job(room_id):
+            raise RuntimeError("Комната скрыта из подписок. Удаление релея стоит в очереди на повтор.")
+
+    async def _start_bonding(self) -> None:
+        if not self.settings.bonding or self._bonding_started:
+            return
+        async with self._bonding_lock:
+            if not self._bonding_started:
+                await self.relay.start_bonding()
+                self._bonding_started = True
+
+    async def _apply_room_job(self, room: Room, action: str, ring: list[str]) -> None:
+        if action == "delete":
+            await self.relay.remove_room(room)
+            return
+        if action == "stop":
+            await self.relay.stop_room(room)
+            return
+        await self._start_bonding()
+        operation = self.relay.create_room if action == "create" else self.relay.start_room
+        try:
+            await operation(room, ring)
+        except StatsPortConflict:
+            room = self.store.update_port(room.id, self.relay.allocate_port(self.store.reserved_ports()))
+            await operation(room, ring)
+
+    async def _reconcile_room(self, room_id: int) -> None:
+        async with self._work, self._room_lock(room_id):
+            room = self.store.room(room_id, include_deleted=True)
+            job = self.store.room_job(room_id)
+            pending = self.store.pending_operations(room_id)
+            if not job and not pending:
+                return
+            try:
+                ring = self.store.room_secrets(room_id)
+                if job:
+                    action, version = job
+                    await self._apply_room_job(room, action, ring)
+                    if self.store.room_job(room_id) != job:
+                        return
+                    self.store.complete_room_job(room_id, version)
+                    self.store.set_link(room_id, "connecting" if room.running else "down")
+                    room = self.store.room(room_id, include_deleted=True)
+                if pending and not room.deleted:
+                    await self.relay.apply_ring(room, ring)
+                self.store.settle(room_id, pending)
+                if pending:
+                    self.store.set_link(room_id, self.store.room(room_id, include_deleted=True).last_link)
+            except (OSError, RuntimeError, ValueError):
+                error = "Релей не подтвердил изменение. Бот повторит операцию."
+                self.store.set_link(room_id, "unknown", error)
+                self.store.settle(room_id, pending, error)
+                LOG.warning("Не удалось применить изменения комнаты %s", room.slug)
+
+    async def reconcile_pending(self) -> None:
+        await asyncio.gather(*(self._reconcile_room(room.id) for room in self.store.pending_rooms()))
+
+    async def _check_room(self, room_id: int) -> Room:
+        room = self.store.room(room_id, include_deleted=True)
+        if room.deleted or self.store.room_job(room_id):
+            return room
+        try:
+            state = await self.relay.unit_state(room.unit)
+            if state == "active":
+                stats = await self.relay.stats(room)
+                if not stats.get("instance_id") or "keyring_revision" not in stats:
+                    self.store.set_link(room_id, "unknown", "Требуется совместимая сборка olcRTC с keyring_revision и instance_id.")
+                    return self.store.room(room_id, include_deleted=True)
+                self.store.record_stats(room_id, stats)
+                link = stats.get("link")
+                self.store.set_link(room_id, link if link in ("up", "down", "connecting") else "unknown")
+            elif state in ("failed", "missing") or (room.running and state == "inactive"):
+                error = await self.relay.room_diagnostic(room)
+                self.store.set_link(room_id, "down", error or "Релей не запущен.")
+            elif state in ("activating", "reloading"):
+                self.store.set_link(room_id, "connecting")
+            else:
+                self.store.set_link(room_id, "down")
+        except (OSError, RuntimeError, ValueError):
+            self.store.set_link(room_id, "unknown", "Статистика релея недоступна.")
+        return self.store.room(room_id, include_deleted=True)
+
+    async def check_room(self, room_id: int) -> Room:
+        self.store.room(room_id)
+        async with self._work, self._room_lock(room_id):
+            return await self._check_room(room_id)
+
+    async def _poll_room(self, room_id: int) -> None:
+        async with self._work, self._room_lock(room_id):
+            await self._check_room(room_id)
+
+    async def maintain(self) -> None:
+        async def poll():
+            while True:
+                loop = asyncio.get_running_loop()
+                started = loop.time()
+                await asyncio.gather(*(self._poll_room(room.id) for room in self.list_rooms() if room.running))
+                await asyncio.sleep(max(1, self.settings.stats_interval - (loop.time() - started)))
+
+        async def queue():
+            while True:
+                await self.reconcile_pending()
+                await asyncio.sleep(5)
+
+        async with asyncio.TaskGroup() as group:
+            group.create_task(queue())
+            group.create_task(poll())
+
+    def room_traffic(self, room_id: int) -> Traffic:
+        return self.store.traffic(room_id=room_id)
+
+    async def status(self) -> dict[str, str]:
+        rooms = self.list_rooms()
+        traffic = self.store.traffic()
+        summary = {
+            "Комнаты": f"{sum(room.last_link == 'up' for room in rooms)} из {len(rooms)} онлайн",
+            "Ожидают применения": str(len(self.store.pending_rooms())),
+            "Трафик за сутки (UTC)": f"↑ {human_bytes(traffic.today_up)} ↓ {human_bytes(traffic.today_down)}",
+        }
+        unknown = {path.name for path in self.settings.unit_dir.glob("olcrtc-room-*.service")}
+        known = {room.unit for room in rooms} | {room.unit for room in self.store.pending_rooms()}
+        if unknown - known:
+            summary["Юниты вне бота"] = str(len(unknown - known))
+        if self.settings.bonding:
+            states = await asyncio.gather(
+                self.relay.unit_state("olcrtc-bondmux.service"), self.relay.unit_state("olcrtc-xray.service"),
+                return_exceptions=True,
+            )
+            for name, state in zip(("BondMux", "Xray"), states):
+                summary[name] = str(state) if state in ("active", "inactive", "failed", "missing") else "неизвестно"
+        return summary
+
+    def list_keys(self) -> list[AccessKey]:
+        return self.store.keys()
+
+    def get_key(self, reference: int | str) -> AccessKey:
+        return self.store.key(reference)
+
+    def key_rooms(self, key_id: int) -> list[Room]:
+        return self.store.key_rooms(key_id)
+
+    def key_pending(self, key_id: int) -> list[Room]:
+        return self.store.pending_rooms(key_id)
+
+    def key_traffic(self, key_id: int, room_id: int | None = None) -> Traffic:
+        return self.store.traffic(self.store.key(key_id).tag, room_id)
+
+    def _select_rooms(self, room_ids: list[int]) -> set[int]:
+        selected = set(room_ids)
+        if not selected:
+            raise ValueError("Выберите хотя бы одну комнату.")
+        for room_id in selected:
+            self.store.room(room_id)
+        return selected
+
+    async def _apply_key_changes(self, key_id: int) -> None:
+        await asyncio.gather(*(self._reconcile_room(room.id) for room in self.key_pending(key_id)))
+
+    async def create_key(self, name: str, room_ids: list[int]) -> AccessKey:
+        name = clean_name(name)
+        if not name:
+            raise ValueError("Укажите имя ключа.")
+        key = self.store.create_key(name, self._select_rooms(room_ids))
+        await self._apply_key_changes(key.id)
+        return key
+
+    async def replace_key_rooms(self, key_id: int, room_ids: list[int]) -> AccessKey:
+        self.store.replace_key_rooms(key_id, self._select_rooms(room_ids))
+        await self._apply_key_changes(key_id)
+        return self.store.key(key_id)
+
+    async def revoke_key(self, key_id: int) -> list[Room]:
+        self.store.revoke_key(key_id)
+        await self._apply_key_changes(key_id)
+        return self.key_pending(key_id)
+
+    def key_subscription(self, key_id: int) -> bytes:
+        key = self.store.key(key_id)
+        if key.revoked_at is not None:
+            raise ValueError("Ключ отозван.")
+        if self.key_pending(key_id):
+            raise ValueError("Ключ ещё применяется. Проверьте карточку ключа.")
+        return render(key.name, key.secret, self.key_rooms(key_id), self._bond_uuid())
+
+    def master_subscription(self) -> bytes:
+        return render("Lanedeck — мастер", self.store.master_secret, self.list_rooms(), self._bond_uuid())
+
+    def _bond_uuid(self) -> str | None:
+        return self.settings.bond_uuid if self.settings.bonding else None
+
+    def subscriptions_archive(self) -> bytes:
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for key in self.list_keys():
+                if key.revoked_at is not None or self.key_pending(key.id) or not self.key_rooms(key.id):
+                    continue
+                safe_name = re.sub(r"[^\w.-]+", "-", key.name).strip(".-") or "key"
+                archive.writestr(f"{key.id}-{safe_name}.txt", self.key_subscription(key.id))
+            if not archive.namelist():
+                raise ValueError("Готовых подписок пока нет.")
+        return output.getvalue()
+
+
+def human_bytes(count: int) -> str:
+    value = float(count)
+    for unit in ("Б", "КиБ", "МиБ", "ГиБ", "ТиБ"):
+        if value < 1024 or unit == "ТиБ":
+            return f"{value:.0f} {unit}" if unit == "Б" else f"{value:.1f} {unit}"
+        value /= 1024
+    return str(count)

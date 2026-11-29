@@ -1,0 +1,117 @@
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from lanedeck.models import Settings
+from lanedeck.service import Service, memory_warning
+from lanedeck.store import Store
+
+BOND_UUID = "11111111-1111-4111-8111-111111111111"
+
+
+class Relay:
+    def __init__(self):
+        self.rings = {}
+        self.failed_rooms = set()
+        self.bonding_starts = 0
+
+    def allocate_port(self, reserved):
+        return max(reserved, default=20000) + 1
+
+    async def room_reference(self, platform, reference):
+        return reference
+
+    async def start_bonding(self):
+        self.bonding_starts += 1
+
+    async def create_room(self, room, secrets):
+        self.rings[room.id] = set(secrets)
+
+    async def apply_ring(self, room, secrets):
+        if room.id in self.failed_rooms:
+            raise RuntimeError("Перезагрузка релея не подтверждена.")
+        self.rings[room.id] = set(secrets)
+
+    async def stats(self, room):
+        return {"link": "up"}
+
+
+class ServiceTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.settings = Settings("token", 1, bonding=False, db_path=Path(self.temp.name) / "bot.db")
+        self.relay = Relay()
+        self.store = Store(self.settings.db_path)
+        self.addCleanup(lambda: self.store.close())
+        self.service = Service(self.settings, self.store, self.relay)
+
+    async def test_partial_revoke_survives_bot_restart(self):
+        first = await self.service.create_room("Первая", "jitsi", "https://meet.example/one")
+        second = await self.service.create_room("Вторая", "jitsi", "https://meet.example/two")
+        key = await self.service.create_key("Клиент", [first.id, second.id])
+        survivor = await self.service.create_key("Другой", [first.id, second.id])
+        self.assertIn(key.secret.encode(), self.service.key_subscription(key.id))
+
+        self.relay.failed_rooms.add(second.id)
+        self.assertEqual([second.id], [r.id for r in await self.service.revoke_key(key.id)])
+        self.assertNotIn(key.secret, self.relay.rings[first.id])
+        self.assertIn(key.secret, self.relay.rings[second.id])
+
+        self.store.close()
+        self.store = Store(self.settings.db_path)
+        restarted = Service(self.settings, self.store, self.relay)
+        self.relay.failed_rooms.clear()
+        await restarted.reconcile_pending()
+        self.assertEqual([], restarted.key_pending(key.id))
+        self.assertNotIn(key.secret, self.relay.rings[second.id])
+        self.assertIn(survivor.secret, self.relay.rings[second.id])
+        with self.assertRaises(ValueError):
+            restarted.key_subscription(key.id)
+
+    async def test_traffic_uses_counter_instance_on_restart(self):
+        room = await self.service.create_room("Комната", "jitsi", "https://meet.example/one")
+        key = await self.service.create_key("Клиент", [room.id])
+        tag = key.tag
+        for epoch, up, down in [("one", 3, 4), ("one", 10, 20), ("one", 10, 20), ("two", 15, 5)]:
+            traffic = {"up": up, "down": down}
+            self.store.record_stats(room.id, {
+                "instance_id": epoch, "link": "up", "keys": {tag: traffic}, "total": traffic,
+            })
+
+        got = self.service.key_traffic(key.id)
+        self.assertEqual((25, 25), (got.up, got.down))
+        self.assertEqual((25, 25), (got.today_up, got.today_down))
+
+    async def test_bonding_services_start_with_the_first_room_only(self):
+        self.service.settings = replace(self.settings, bonding=True, bond_uuid=BOND_UUID)
+        await self.service.create_room("Первая", "jitsi", "https://meet.example/one")
+        await self.service.create_room("Вторая", "jitsi", "https://meet.example/two")
+        self.assertEqual(1, self.relay.bonding_starts)
+
+    async def test_key_file_waits_for_every_room_to_confirm_the_ring(self):
+        room = await self.service.create_room("Комната", "jitsi", "https://meet.example/one")
+        self.relay.failed_rooms.add(room.id)
+        key = await self.service.create_key("Клиент", [room.id])
+
+        self.assertEqual([room.id], [pending.id for pending in self.service.key_pending(key.id)])
+        with self.assertRaises(ValueError):
+            self.service.key_subscription(key.id)
+        with self.assertRaises(ValueError):
+            self.service.subscriptions_archive()
+
+
+class MemoryWarningTest(unittest.TestCase):
+    def test_low_available_memory_warns_with_the_free_amount(self):
+        with patch("lanedeck.service.Path.read_text", return_value="MemTotal: 1 kB\nMemAvailable: 10240 kB\n"):
+            self.assertIn("10 МиБ", memory_warning())
+
+    def test_enough_memory_is_silent(self):
+        with patch("lanedeck.service.Path.read_text", return_value="MemAvailable: 1048576 kB\n"):
+            self.assertEqual("", memory_warning())
+
+    def test_unreadable_meminfo_is_silent(self):
+        with patch("lanedeck.service.Path.read_text", side_effect=OSError):
+            self.assertEqual("", memory_warning())

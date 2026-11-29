@@ -1,0 +1,84 @@
+# Lanedeck
+
+Telegram-бот для self-hosted VDS: поднимает и ведёт релеи [olcRTC](https://github.com/ghostlane-project/olcrtc), выдаёт персональные подписки для MultiLane и считает трафик по каждому ключу. Всё управление — командами в личном чате владельца, веб-панели нет.
+
+Бот работает на той же машине, что и релеи, под systemd. Установка запускает только бота; BondMux и Xray включаются при добавлении первой комнаты.
+
+## Что подготовить
+
+- Debian 12+ или Ubuntu 22.04+, root, `amd64` или `arm64`, не меньше 512 МиБ свободной RAM и 1 ГиБ диска.
+- Токен бота от [@BotFather](https://t.me/BotFather) и свой числовой Telegram ID.
+- Бинарник olcRTC, совместимый с ботом: режимы `srv` и `gen`, `crypto.keys_file`, `/stats` с `instance_id` и `keyring_revision`. Готовые релизы такой сборки могут отставать — проверяйте поля на первой комнате.
+- Для бондинга — бинарник Xray.
+
+## Установка
+
+```sh
+git clone https://github.com/huKM565/lanedeck.git
+cd lanedeck
+sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray
+```
+
+Установщик спросит токен и ID владельца. Неинтерактивный вариант — те же флаги плюс `--token` и `--owner`; инстансы Jitsi задаются `--jitsi` (флаг можно повторять), по умолчанию `https://meet.mamba.group`.
+
+Без бондинга (в файлах только отдельные серверы):
+
+```sh
+sudo ./install.sh --olcrtc-bin /root/olcrtc --no-bonding
+```
+
+Если в `/etc/olcrtc` уже лежат `bondmux.yaml` или `xray.json` от прежней настройки, установка не станет их перезаписывать и попросит сохранить UUID:
+
+```sh
+sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray --bond-uuid <uuid из bondmux.yaml>
+```
+
+Скачиваемые по HTTPS бинарники проверяются по `--olcrtc-sha256` / `--xray-sha256`.
+
+## Обновление
+
+```sh
+sudo ./install.sh --upgrade
+```
+
+Код и юниты обновляются, конфиг и база остаются на месте, бот перезапускается.
+
+## Команды
+
+| Команда | Что делает |
+|---|---|
+| `/start`, `/help` | сводка и кнопки |
+| `/rooms` | комнаты со статусами |
+| `/room_add` | создать комнату: Mamba/Jitsi, VK Calls или SaluteJazz |
+| `/keys` | ключи, трафик и ZIP со всеми файлами |
+| `/key_new` | создать персональный ключ |
+| `/key <имя>` | карточка ключа: комнаты, трафик, файл, отзыв |
+| `/subscriptions` | персональные подписки |
+| `/master` | файл владельца со всеми комнатами |
+| `/status` | релеи, BondMux и Xray, трафик за сутки |
+
+Файл подписки — обычный текст с `olcrtc://`-строками и `##`-полями. В нём лежат и общий бондинг, и отдельные серверы: в MultiLane выбирается нужная запись. Бондинг собирается по провайдеру и транспорту, в одном ключе может быть несколько профилей.
+
+## Тесты
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt pytest
+.venv/bin/python -m pytest tests
+```
+
+Тесты Telegram-слоя требуют `aiogram` и `pytest`; остальные идут на стандартной библиотеке.
+
+## Что где лежит
+
+| Путь | Что |
+|---|---|
+| `/opt/lanedeck/app`, `/opt/lanedeck/venv` | код и зависимости бота |
+| `/etc/lanedeck/config.toml` | токен, владелец, Jitsi, бондинг |
+| `/var/lib/lanedeck/bot.db` | комнаты, ключи, трафик |
+| `/etc/olcrtc/rooms/*.yaml`, `*.keys` | конфиги релеев и кольца ключей |
+| `/etc/systemd/system/olcrtc-room-*.service` | юниты релеев |
+
+Бот работает под root: он пишет в `/etc/olcrtc` и вызывает `systemctl`. Доступ к командам есть только у владельца в личном чате.
+
+Дизайн и решения — в [спеке](docs/superpowers/specs/2026-11-29-lanedeck-design.md).

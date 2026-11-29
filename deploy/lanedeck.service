@@ -1,0 +1,19 @@
+[Unit]
+Description=Lanedeck Telegram bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=root
+WorkingDirectory=/opt/lanedeck/app
+ExecStart=/opt/lanedeck/venv/bin/python -m lanedeck --config /etc/lanedeck/config.toml
+Restart=always
+RestartSec=5s
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

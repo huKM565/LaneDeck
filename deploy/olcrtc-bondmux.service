@@ -1,0 +1,21 @@
+[Unit]
+Description=Lanedeck olcRTC BondMux server
+Wants=network-online.target olcrtc-xray.service
+After=network-online.target olcrtc-xray.service
+
+[Service]
+Type=exec
+User=olcrtc
+Group=olcrtc
+LoadCredential=bondmux.yaml:/etc/olcrtc/bondmux.yaml
+ExecStart=/usr/local/bin/olcrtc -bondmux-server %d/bondmux.yaml
+Restart=always
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

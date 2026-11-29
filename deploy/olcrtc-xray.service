@@ -1,0 +1,21 @@
+[Unit]
+Description=Lanedeck Xray VLESS fallback
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=olcrtc
+Group=olcrtc
+LoadCredential=xray.json:/etc/olcrtc/xray.json
+ExecStart=/usr/local/bin/xray run -config %d/xray.json
+Restart=always
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
