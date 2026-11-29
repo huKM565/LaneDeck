@@ -546,6 +546,8 @@ class TelegramUI:
         pass
 
     async def bind_owner(self, event: Message) -> None:
+        if self.owner_id != 0:
+            return
         self.owner_id = event.from_user.id
         LOG.info("Владелец привязан: %s", self.owner_id)
         if self.on_bind is not None:

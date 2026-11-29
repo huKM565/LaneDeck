@@ -105,45 +105,51 @@ verify() {
 }
 
 upgrade=false
-[ -f /etc/lanedeck/config.toml ] && upgrade=true
+upgrade_bonding=false
+if [ -f /etc/lanedeck/config.toml ]; then
+    upgrade=true
+    grep -qE '^bond_uuid = "[0-9a-fA-F-]{36}"' /etc/lanedeck/config.toml && upgrade_bonding=true
+fi
 
 installer=("$work/src/deploy/install.sh")
-olcrtc_sha=
+olcrtc_sha=$(sum_for "olcrtc-linux-$arch")
+[ -n "$olcrtc_sha" ] || die "В SHA256SUMS нет olcrtc-linux-$arch."
 xray_zip=
 xray_sha=
-if [ "$upgrade" = true ]; then
-    installer+=(--upgrade)
-else
-    olcrtc_sha=$(sum_for "olcrtc-linux-$arch")
-    [ -n "$olcrtc_sha" ] || die "В SHA256SUMS нет olcrtc-linux-$arch."
-    if [ "$bonding" = true ]; then
-        case "$arch" in amd64) xray_zip=Xray-linux-64.zip ;; arm64) xray_zip=Xray-linux-arm64-v8a.zip ;; esac
-        xray_sha=$(sum_for "$xray_zip")
-        [ -n "$xray_sha" ] || die "В SHA256SUMS нет $xray_zip."
-    fi
-    if [ "$check" = true ]; then
-        down "$asset_base/olcrtc-linux-$arch" "$work/olcrtc" "olcRTC для $arch (~50 МБ)"
-        verify "olcrtc-linux-$arch" "$work/olcrtc"
-        if [ -n "$xray_zip" ]; then
-            down "$asset_base/$xray_zip" "$work/xray.zip" "Xray для $arch"
-            verify "$xray_zip" "$work/xray.zip"
-        fi
-        printf 'Lanedeck: артефакты для %s скачаны и проверены.\n' "$arch"
-        exit 0
-    fi
-    installer+=(--olcrtc-url "$asset_base/olcrtc-linux-$arch" --olcrtc-sha256 "$olcrtc_sha")
-    if [ -n "$xray_zip" ]; then
-        installer+=(--xray-url "$asset_base/$xray_zip" --xray-sha256 "$xray_sha")
-    else
-        installer+=(--no-bonding)
-    fi
+need_xray=true
+[ "$upgrade" = false ] || [ "$upgrade_bonding" = true ] || need_xray=false
+[ "$upgrade" = false ] && [ "$bonding" = false ] && need_xray=false
+if [ "$need_xray" = true ]; then
+    case "$arch" in amd64) xray_zip=Xray-linux-64.zip ;; arm64) xray_zip=Xray-linux-arm64-v8a.zip ;; esac
+    xray_sha=$(sum_for "$xray_zip")
+    [ -n "$xray_sha" ] || die "В SHA256SUMS нет $xray_zip."
 fi
+if [ "$check" = true ]; then
+    down "$asset_base/olcrtc-linux-$arch" "$work/olcrtc" "olcRTC для $arch (~50 МБ)"
+    verify "olcrtc-linux-$arch" "$work/olcrtc"
+    if [ -n "$xray_zip" ]; then
+        down "$asset_base/$xray_zip" "$work/xray.zip" "Xray для $arch"
+        verify "$xray_zip" "$work/xray.zip"
+    fi
+    printf 'Lanedeck: артефакты для %s скачаны и проверены.\n' "$arch"
+    exit 0
+fi
+installer+=(--olcrtc-url "$asset_base/olcrtc-linux-$arch" --olcrtc-sha256 "$olcrtc_sha")
+if [ -n "$xray_zip" ]; then
+    installer+=(--xray-url "$asset_base/$xray_zip" --xray-sha256 "$xray_sha")
+elif [ "$upgrade" = false ]; then
+    installer+=(--no-bonding)
+fi
+[ "$upgrade" = true ] && installer+=(--upgrade)
 
 token=${BOT_TOKEN:-}
 owner=${OWNER_ID:-}
 if [ "$upgrade" = false ]; then
     if [ -z "$token$owner" ] && [ ! -t 0 ] && [ -e /dev/tty ]; then
         exec < /dev/tty
+    fi
+    if [ -z "$token" ] && [ ! -t 0 ]; then
+        die "Не передан BOT_TOKEN (переменная окружения или ввод с терминала)."
     fi
     if [ -z "$token" ]; then
         printf 'Токен Telegram-бота: '
@@ -159,7 +165,11 @@ fi
 
 printf '%s\n' 'Запускаю установщик: apt, Python venv и pip — это займёт пару минут, прогресс будет виден.'
 LANEDECK_INSTALL_TOKEN="$token" LANEDECK_INSTALL_OWNER="$owner" bash "${installer[@]}"
-printf 'Lanedeck установлен. Откройте личный чат с ботом и отправьте /start.\n'
+if [ "$upgrade" = true ]; then
+    printf 'Lanedeck обновлен.\n'
+else
+    printf 'Lanedeck установлен. Откройте личный чат с ботом и отправьте /start.\n'
+fi
 }
 
 installer_main() {
