@@ -1,10 +1,10 @@
-# TG-бот управления olcRTC на VDS
+# Lanedeck — TG-бот управления olcRTC на VDS
 
 Дата: 2026-11-29. Статус: на ревью.
 
 ## Цель
 
-Один Telegram-бот, который сам ставится на любую Debian/Ubuntu VDS с systemd и с неё управляет комнатами olcRTC и клиентскими ключами: создаёт комнаты на Mamba/Jitsi, VK Calls и SaluteJazz, поднимает на каждую отдельный релей, выдаёт клиентам файлы-подписки для MultiLane с набором выбранных комнат и считает по каждому ключу потраченный трафик.
+Lanedeck — Telegram-бот, который сам ставится на любую Debian/Ubuntu VDS с systemd и с неё управляет комнатами olcRTC и клиентскими ключами: создаёт комнаты на Mamba/Jitsi, VK Calls и SaluteJazz, поднимает на каждую отдельный релей, выдаёт клиентам файлы-подписки для MultiLane с набором выбранных комнат и считает по каждому ключу потраченный трафик. Telegram-username — `@lanedeck_bot`.
 
 Бот — единственный интерфейс. Никакого веб-UI, ни панели, ни SSH в рутине: всё командами в Telegram, доступ только у владельца (его user id в конфиге).
 
@@ -28,7 +28,7 @@
 Один процесс Python на той же VDS, что и релеи, под systemd:
 
 ```
-Telegram (owner) ──> olcrtc-bot.service (root)
+Telegram (owner) ──> lanedeck.service (root)
                        ├── sqlite: комнаты, ключи, трафик
                        ├── /etc/olcrtc/rooms/<slug>.yaml + <slug>.keys
                        ├── systemctl: olcrtc-room-<slug>.service (Restart=always)
@@ -45,10 +45,10 @@ Telegram (owner) ──> olcrtc-bot.service (root)
 
 | Путь | Что |
 |---|---|
-| `/opt/olcrtc-bot/app` | код бота |
-| `/opt/olcrtc-bot/venv` | зависимости |
-| `/etc/olcrtc-bot/config.toml` | токен, owner id, инстансы Jitsi, bonding, интервал опроса (0600) |
-| `/var/lib/olcrtc-bot/bot.db` | sqlite (0600) |
+| `/opt/lanedeck/app` | код бота |
+| `/opt/lanedeck/venv` | зависимости |
+| `/etc/lanedeck/config.toml` | токен, owner id, инстансы Jitsi, bonding, интервал опроса (0600) |
+| `/var/lib/lanedeck/bot.db` | sqlite (0600) |
 | `/etc/olcrtc/rooms/<slug>.yaml` | конфиг релея (root:olcrtc 0640) |
 | `/etc/olcrtc/rooms/<slug>.keys` | кольцо секретов (root:olcrtc 0640) |
 | `/etc/olcrtc/xray.json` | VLESS-вход (0600) |
@@ -202,9 +202,9 @@ olcrtc://salutejazz?datachannel@ab12:cd34#<секрет>$Jazz
 2. Пользователь `olcrtc` (system, nologin), каталоги.
 3. Бинарник olcRTC: `--olcrtc-bin PATH` или `--olcrtc-url URL` (обязательно; установка проверяет, что он запускается и печатает версию). Для релеев и `gen` используется он же. Поддержка кольца ключей проверяется на первой созданной комнате: релей обязан подняться с `keys_file` и отдать `link: up`, иначе бот пишет об ошибке версии.
 4. Xray (если бондинг не выключен): `--xray-bin`/`--xray-url`, конфиг, юнит, UUID.
-5. Python: `python3-venv` из apt при отсутствии, venv `/opt/olcrtc-bot/venv`, зависимости из `requirements.txt`.
+5. Python: `python3-venv` из apt при отсутствии, venv `/opt/lanedeck/venv`, зависимости из `requirements.txt`.
 6. Конфиг: интерактивно спрашивает токен бота и owner id (или `--token`, `--owner`), инстансы Jitsi (`--jitsi`), включает бондинг по умолчанию (`--no-bonding` выключает).
-7. Юнит `olcrtc-bot.service` (root, `Restart=always`, `After=network-online.target`), `daemon-reload`, `enable --now`.
+7. Юнит `lanedeck.service` (root, `Restart=always`, `After=network-online.target`), `daemon-reload`, `enable --now`.
 8. Проверка: `getMe` и тестовое сообщение владельцу.
 9. `--upgrade` — обновляет код/venv/юниты, конфиг и БД не трогает.
 
