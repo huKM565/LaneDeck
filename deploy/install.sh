@@ -3,7 +3,7 @@ set -eu
 umask 077
 
 code_url=https://codeload.github.com/huKM565/lanedeck/tar.gz/refs/heads/master
-asset_base=${LANEDECK_ASSET_BASE:-https://hukm565.github.io/LaneDeck}
+asset_base=${LANEDECK_ASSET_BASE:-https://github.com/huKM565/MeetPipe/releases/latest/download}
 check=false
 bonding=true
 
@@ -18,9 +18,9 @@ usage() {
 
   curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/install.sh | bash
 
-Код берётся из master репозитория, готовые бинарники olcRTC и Xray — со
-страницы репозитория https://hukm565.github.io/LaneDeck (публикуется GitHub
-Actions с проверкой официальных SHA-256), при установке SHA-256 сверяются.
+Код берётся из master этого репозитория, готовые бинарники olcRTC и Xray —
+из свежего релиза https://github.com/huKM565/MeetPipe (собирается GitHub Actions,
+Xray сверяется с официальными SHA-256), при установке SHA-256 сверяются.
 
 Офлайн-режим (полная копия проекта уже на сервере):
 
