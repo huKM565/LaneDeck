@@ -8,7 +8,11 @@ Telegram-бот для self-hosted VDS: поднимает и ведёт рел�
 
 - Debian 12+ или Ubuntu 22.04+, root, `amd64` или `arm64`, не меньше 512 МиБ свободной RAM и 1 ГиБ диска.
 - Токен бота от [@BotFather](https://t.me/BotFather) и свой числовой Telegram ID.
-- Бинарник olcRTC, совместимый с ботом: режимы `srv` и `gen`, `crypto.keys_file`, `/stats` с `instance_id` и `keyring_revision`. Готовые релизы такой сборки могут отставать — проверяйте поля на первой комнате.
+- Бинарник olcRTC, совместимый с ботом: режимы `srv` и `gen`, `crypto.keys_file`, `/stats` с `instance_id` и `keyring_revision`. Готовые релизы такой сборки могут отставать — соберите из ветки `main` форка [huKM565/olcrtc](https://github.com/huKM565/olcrtc):
+  ```sh
+  git clone --branch main https://github.com/huKM565/olcrtc.git
+  cd olcrtc && go build -o olcrtc ./cmd/olcrtc
+  ```
 - Для бондинга — бинарник Xray.
 
 ## Установка
