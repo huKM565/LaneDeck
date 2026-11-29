@@ -17,6 +17,16 @@ Telegram-бот для self-hosted VDS: поднимает и ведёт рел�
 
 ## Установка
 
+На VDS — одна команда, скачает всё нужное сама (нужен root, Debian 12+ / Ubuntu 24.04+):
+
+```sh
+curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/vds-install.sh | bash
+```
+
+Скрипт спросит токен бота и ID владельца, скачает olcRTC из релиза (с проверкой SHA-256) и официальный Xray, затем запустит `install.sh`. Повторный запуск обновляет бота, сохраняя конфиг и БД. Флаги: `--no-bonding`, `--arch`, `--check`.
+
+Вручную из каталога проекта:
+
 ```sh
 git clone https://github.com/huKM565/lanedeck.git
 cd lanedeck
