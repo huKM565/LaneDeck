@@ -119,18 +119,18 @@ install -d src
 tar xzf lanedeck.tgz -C src
 cd src
 if [ "$mode" = upgrade ]; then
-    sh ./install.sh --upgrade
+    bash ./deploy/install.sh --upgrade
 else
     IFS= read -r bot_token
     IFS= read -r bot_owner
     if [ "$mode" = no-bonding ]; then
         LANEDECK_INSTALL_TOKEN="$bot_token" LANEDECK_INSTALL_OWNER="$bot_owner" \
-            sh ./install.sh --olcrtc-bin /root/lanedeck-install/olcrtc --no-bonding
+            bash ./deploy/install.sh --olcrtc-bin /root/lanedeck-install/olcrtc --no-bonding
     else
         IFS= read -r xray_url
         IFS= read -r xray_sha
         LANEDECK_INSTALL_TOKEN="$bot_token" LANEDECK_INSTALL_OWNER="$bot_owner" \
-            sh ./install.sh --olcrtc-bin /root/lanedeck-install/olcrtc \
+            bash ./deploy/install.sh --olcrtc-bin /root/lanedeck-install/olcrtc \
             --xray-url "$xray_url" --xray-sha256 "$xray_sha"
     fi
 fi

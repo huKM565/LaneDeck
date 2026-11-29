@@ -20,17 +20,17 @@ Telegram-бот для self-hosted VDS: поднимает и ведёт рел�
 На VDS — одна команда, скачает всё нужное сама (нужен root, Debian 12+ / Ubuntu 24.04+):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/vds-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/deploy/install.sh | bash
 ```
 
-Скрипт спросит токен бота и ID владельца (ID можно пропустить — владельцем станет тот, кто первый напишет боту), скачает код из master, а готовые olcRTC и Xray — с `https://hukm565.github.io/LaneDeck` с проверкой SHA-256, затем запустит внутренний `install.sh` из архива (он же ручной установщик для офлайн-режима). Бинарники на страницу публикует workflow `.github/workflows/publish.yml`: olcRTC собирается из форка `huKM565/olcrtc` (ветка main), Xray скачивается с официального GitHub и сверяется с официальными SHA-256 — релизы GitHub не используются вообще. Повторный запуск обновляет бота, сохраняя конфиг и БД. Флаги: `--no-bonding`, `--arch`, `--check`.
+Скрипт спросит токен бота и ID владельца (ID можно пропустить — владельцем станет тот, кто первый напишет боту), скачает код из master, а готовые olcRTC и Xray — с `https://hukm565.github.io/LaneDeck` с проверкой SHA-256, тот же самый скрипт из архива продолжит установку локально (он же ручной установщик для офлайн-режима). Бинарники на страницу публикует workflow `.github/workflows/publish.yml`: olcRTC собирается из форка `huKM565/olcrtc` (ветка main), Xray скачивается с официального GitHub и сверяется с официальными SHA-256 — релизы GitHub не используются вообще. Повторный запуск обновляет бота, сохраняя конфиг и БД. Флаги: `--no-bonding`, `--arch`, `--check`.
 
 Вручную из каталога проекта:
 
 ```sh
 git clone https://github.com/huKM565/lanedeck.git
 cd lanedeck
-sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray
+sudo ./deploy/install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray
 ```
 
 Можно одной командой с рабочей машины — `deploy/remote-install.sh` сам упакует проект, зальёт на сервер, скачает официальный Xray с проверкой SHA-256 и запустит установку:
@@ -47,13 +47,13 @@ BOT_TOKEN=... OWNER_ID=... LANEDECK_SSH_PASSWORD=... \
 Без бондинга (в файлах только отдельные серверы):
 
 ```sh
-sudo ./install.sh --olcrtc-bin /root/olcrtc --no-bonding
+sudo ./deploy/install.sh --olcrtc-bin /root/olcrtc --no-bonding
 ```
 
 Если в `/etc/olcrtc` уже лежат `bondmux.yaml` или `xray.json` от прежней настройки, установка не станет их перезаписывать и попросит сохранить UUID:
 
 ```sh
-sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray --bond-uuid <uuid из bondmux.yaml>
+sudo ./deploy/install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray --bond-uuid <uuid из bondmux.yaml>
 ```
 
 Скачиваемые по HTTPS бинарники проверяются по `--olcrtc-sha256` / `--xray-sha256`.
@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/
 ## Обновление
 
 ```sh
-sudo ./install.sh --upgrade
+sudo ./deploy/install.sh --upgrade
 ```
 
 Код и юниты обновляются, конфиг и база остаются на месте, бот перезапускается.
