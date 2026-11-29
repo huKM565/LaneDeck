@@ -138,24 +138,37 @@ class HandlerErrors(BaseMiddleware):
 
 
 class TelegramUI:
-    def __init__(self, service: Service, owner_id: int):
+    def __init__(self, service: Service, owner_id: int, on_bind=None):
         self.service = service
+        self.owner_id = owner_id
+        self.on_bind = on_bind
         self.router = Router(name="lanedeck")
 
         async def owner_callback(event: CallbackQuery) -> bool:
             return (
-                event.from_user.id == owner_id
+                (self.owner_id == 0 or event.from_user.id == self.owner_id)
                 and isinstance(event.message, Message)
-                and event.message.chat.id == owner_id
+                and event.message.chat.id == event.from_user.id
                 and event.message.chat.type == ChatType.PRIVATE
             )
 
-        self.router.message.filter(F.chat.type == ChatType.PRIVATE, F.chat.id == owner_id, F.from_user.id == owner_id)
+        async def owner_message(event: Message) -> bool:
+            return (
+                event.chat.type == ChatType.PRIVATE
+                and event.chat.id == event.from_user.id
+                and (self.owner_id == 0 or event.from_user.id == self.owner_id)
+            )
+
+        self.router.message.filter(owner_message)
         self.router.callback_query.filter(owner_callback)
         errors = HandlerErrors()
         self.router.message.middleware(errors)
         self.router.callback_query.middleware(errors)
 
+        async def unbound(event, **kwargs):
+            return self.owner_id == 0
+
+        self.router.message.register(self.bind_owner, unbound)
         self.router.message.register(self.command, Command(*COMMANDS))
         plain_text = F.text & ~F.text.startswith("/")
         self.router.message.register(self.room_name, RoomSetup.name, plain_text)
@@ -532,6 +545,17 @@ class TelegramUI:
     async def idle(self, event: CallbackQuery) -> None:
         pass
 
+    async def bind_owner(self, event: Message) -> None:
+        self.owner_id = event.from_user.id
+        LOG.info("Владелец привязан: %s", self.owner_id)
+        if self.on_bind is not None:
+            self.on_bind(self.owner_id)
+        await origin_message(event).answer(
+            "Владелец привязан. Это сообщение и все будущие команды доступны только вам.",
+            parse_mode=None,
+        )
+        await self.home(event)
+
     @staticmethod
     async def begin(state: FSMContext, step: State, **data) -> str:
         token = token_hex(5)
@@ -547,7 +571,7 @@ class TelegramUI:
         return data
 
 
-def create_dispatcher(service: Service, owner_id: int) -> Dispatcher:
+def create_dispatcher(service: Service, owner_id: int, on_bind=None) -> Dispatcher:
     dispatcher = Dispatcher(storage=MemoryStorage(), events_isolation=SimpleEventIsolation())
-    dispatcher.include_router(TelegramUI(service, owner_id).router)
+    dispatcher.include_router(TelegramUI(service, owner_id, on_bind).router)
     return dispatcher

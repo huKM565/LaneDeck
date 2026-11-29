@@ -44,10 +44,10 @@ class RecordingSession(BaseSession):
 
 
 class OwnerChat:
-    def __init__(self, service):
+    def __init__(self, service, owner=OWNER, on_bind=None):
         from lanedeck.telegram import create_dispatcher
 
-        self.dispatcher = create_dispatcher(service, OWNER)
+        self.dispatcher = create_dispatcher(service, owner, on_bind)
         self.session = RecordingSession()
         self.bot = Bot(token="123456:fake", session=self.session)
         self.update_id = 0
@@ -256,3 +256,33 @@ def test_room_stop_requires_confirmation_and_cannot_be_replayed():
         assert changes == [(9, False)]
 
     asyncio.run(scenario())
+
+
+def test_first_message_binds_owner_once(tmp_path):
+    saved = []
+    service = SimpleNamespace(list_rooms=lambda: [], list_keys=lambda: [], settings=SimpleNamespace(bonding=False))
+    chat = OwnerChat(service, owner=0, on_bind=saved.append)
+
+    asyncio.run(chat.message("привет", actor=777, chat_id=777))
+    assert saved == [777]
+    texts = [method.text for method in chat.session.requests if isinstance(method, SendMessage)]
+    assert any("Владелец привязан" in text for text in texts)
+    assert any("Lanedeck" in text for text in texts)
+
+    before = len(chat.session.requests)
+    asyncio.run(chat.message("привет", actor=999, chat_id=999))
+    assert len(chat.session.requests) == before
+
+    asyncio.run(chat.message("/status", actor=777, chat_id=777))
+    assert len(chat.session.requests) > before
+
+
+def test_settings_allow_zero_owner(tmp_path):
+    from lanedeck.models import Settings
+
+    config = tmp_path / "config.toml"
+    config.write_text('token = "123456:abc"\nowner_id = 0\nbonding = false\n')
+    assert Settings.load(config).owner_id == 0
+    config.write_text('token = "123456:abc"\nowner_id = -1\n')
+    with pytest.raises(ValueError):
+        Settings.load(config)

@@ -229,6 +229,9 @@ else
     LANEDECK_SETUP_TOKEN="$token" LANEDECK_SETUP_OWNER="$owner" LANEDECK_SETUP_JITSI="$jitsi" \
         LANEDECK_SETUP_BOND_UUID="$requested_bond_uuid" \
         setup_config create "$stage/config.toml" "$bonding"
+    if [ "$upgrade" = false ] && [ -n "$owner" ] && [ "$owner" != 0 ]; then
+        send_check=yes
+    fi
     unset token owner
 fi
 bond_uuid=$(setup_config inspect "$stage/config.toml")
@@ -381,8 +384,7 @@ case "$previous_release" in
     "$app_home"/releases/release.??????) rm -rf -- "$previous_release" ;;
 esac
 
-printf '%s\n' 'Отправляю проверочное сообщение владельцу...'
-if [ "$upgrade" = false ] && ! setup_config telegram "$stage/config.toml" sendMessage; then
+if [ "${send_check:-}" = yes ] && ! setup_config telegram "$stage/config.toml" sendMessage; then
     printf '%s\n' 'Откройте личный чат с ботом и отправьте /start для проверки.' >&2
 fi
 printf '%s\n' 'Lanedeck запущен.'

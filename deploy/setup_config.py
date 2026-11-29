@@ -20,20 +20,22 @@ def credentials(config):
     if not isinstance(token, str) or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
         raise ValueError("Проверьте токен Telegram-бота.")
     owner = config.get("owner_id")
-    if type(owner) is not int or not 0 < owner < 2**63:
-        raise ValueError("ID владельца должен быть положительным целым числом.")
+    if type(owner) is not int or not 0 <= owner < 2**63:
+        raise ValueError("ID владельца должен быть целым числом от 0.")
     return token, owner
 
 
 def create_config(path, bonding):
     token = os.environ.get("LANEDECK_SETUP_TOKEN", "")
     owner = os.environ.get("LANEDECK_SETUP_OWNER", "")
-    if not sys.stdin.isatty() and (not token or not owner):
-        raise ValueError("Для неинтерактивной установки передайте --token и --owner.")
+    if not sys.stdin.isatty() and not token:
+        raise ValueError("Для неинтерактивной установки передайте --token.")
     token = token or getpass.getpass("Токен Telegram-бота: ").strip()
-    owner = owner or input("ID владельца в Telegram: ").strip()
+    if not owner and sys.stdin.isatty():
+        owner = input("ID владельца в Telegram (Enter — владельцем станет тот, кто первый напишет боту): ").strip()
+    owner = owner or "0"
     if not re.fullmatch(r"[0-9]+", owner):
-        raise ValueError("ID владельца должен быть положительным целым числом.")
+        raise ValueError("ID владельца должен быть целым числом.")
     token, owner = credentials({"token": token, "owner_id": int(owner)})
     instances = os.environ.get("LANEDECK_SETUP_JITSI", "").splitlines() or [DEFAULT_JITSI]
     instances = list(dict.fromkeys(instance.rstrip("/") for instance in instances))

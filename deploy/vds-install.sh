@@ -112,9 +112,10 @@ if [ "$upgrade" = false ]; then
         printf '\n'
     fi
     if [ -z "$owner" ]; then
-        printf 'ID владельца в Telegram: '
+        printf 'ID владельца в Telegram (Enter — владельцем станет тот, кто первый напишет боту): '
         IFS= read -r owner
     fi
+    owner=${owner:-0}
 fi
 
 printf '%s\n' 'Запускаю установщик: apt, Python venv и pip — это займёт 2-5 минут, прогресс будет виден.'

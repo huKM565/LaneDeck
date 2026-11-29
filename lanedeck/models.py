@@ -39,8 +39,8 @@ class Settings:
         settings = cls(**data)
         if not isinstance(settings.token, str) or not settings.token.strip():
             raise ValueError("Укажите токен Telegram.")
-        if type(settings.owner_id) is not int or settings.owner_id <= 0:
-            raise ValueError("Укажите числовой Telegram ID владельца.")
+        if type(settings.owner_id) is not int or settings.owner_id < 0 or settings.owner_id >= 2**63:
+            raise ValueError("owner_id должен быть числом от 0 (привязка первым сообщением) до 2^63.")
         if type(settings.bonding) is not bool:
             raise ValueError("bonding должен быть true или false.")
         if (type(settings.stats_interval) not in (int, float) or not isfinite(settings.stats_interval)
