@@ -65,7 +65,7 @@ class Service:
         slug = f"{platform}-{secrets.token_hex(16)}"
         transport = "vp8channel" if platform == "vkcalls" else "datachannel"
         port = self.relay.allocate_port(self.store.reserved_ports())
-        room = self.store.add_room(slug, name or slug, platform, room_ref, transport, port)
+        room = self.store.add_room(slug, name or f"Встреча {secrets.token_hex(3)}", platform, room_ref, transport, port)
         await self._reconcile_room(room.id)
         return self.store.room(room.id)
 
@@ -267,9 +267,6 @@ class Service:
         if self.key_pending(key_id):
             raise ValueError("Ключ ещё применяется. Проверьте карточку ключа.")
         return render(key.name, key.secret, self.key_rooms(key_id), self._bond_uuid())
-
-    def master_subscription(self) -> bytes:
-        return render("Lanedeck — мастер", self.store.master_secret, self.list_rooms(), self._bond_uuid())
 
     def _bond_uuid(self) -> str | None:
         return self.settings.bond_uuid if self.settings.bonding else None

@@ -216,7 +216,8 @@ class RelayManagerTest(unittest.IsolatedAsyncioTestCase):
         with patch("lanedeck.relay.HTTPSConnection") as connection:
             connection.return_value.getresponse.return_value.__enter__.return_value.status = 200
             reference = await self.manager.room_reference("jitsi", None)
-            self.assertRegex(reference, r"^https://meet\.example/olcrtc-[0-9a-f]{8}$")
+            self.assertRegex(reference, r"^https://meet\.example/meeting-[0-9a-f]{16}$")
+            self.assertTrue(all(word not in reference.lower() for word in ("vpn", "olcrtc", "lanedeck", "multilane")))
             connection.return_value.request.assert_called_once_with("GET", "/")
             with self.assertRaises(ValueError):
                 await self.manager.room_reference("jitsi", "https://wrong.example")

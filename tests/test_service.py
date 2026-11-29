@@ -55,6 +55,11 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(lambda: self.store.close())
         self.service = Service(self.settings, self.store, self.relay)
 
+    async def test_default_room_label_is_a_neutral_meeting_name(self):
+        room = await self.service.create_room("", "jitsi", "https://meet.example/meeting")
+        self.assertRegex(room.name, r"^Встреча [0-9a-f]{6}$")
+        self.assertNotEqual(room.name, room.slug)
+
     async def test_revoked_key_stops_relay_of_room_stuck_in_deletion(self):
         room = await self.service.create_room("Удаление", "jitsi", "https://meet.example/x")
         key = await self.service.create_key("Клиент", [room.id])

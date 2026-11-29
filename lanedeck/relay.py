@@ -188,7 +188,7 @@ class RelayManager:
             raise RelayError("Jitsi-инстанс не ответил на HTTPS-запрос.") from None
         if not 200 <= status < 300:
             raise RelayError(f"Jitsi-инстанс ответил HTTP {status}.")
-        return f"{base}/olcrtc-{secrets.token_hex(4)}"
+        return f"{base}/meeting-{secrets.token_hex(8)}"
 
     async def _generate_salutejazz(self) -> str:
         config = {

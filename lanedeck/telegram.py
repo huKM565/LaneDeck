@@ -1,10 +1,11 @@
 import logging
+from html import escape
 from collections.abc import Sequence
 from contextlib import suppress
 from secrets import token_hex
 from typing import TypeVar
 
-from aiogram import BaseMiddleware, Dispatcher, F, Router
+from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandObject
@@ -14,6 +15,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
 from aiogram.types import (
     BufferedInputFile,
+    BotCommand,
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -27,7 +29,7 @@ from .service import Service, clean_name, human_bytes, memory_warning
 
 PAGE_SIZE = 8
 PLATFORMS = {"jitsi": "Mamba / Jitsi", "vkcalls": "VK Calls", "salutejazz": "SaluteJazz"}
-COMMANDS = ("start", "help", "rooms", "room_add", "keys", "subscriptions", "key_new", "key", "master", "status", "cancel")
+COMMANDS = ("start", "help", "cancel")
 LOG = logging.getLogger(__name__)
 Item = TypeVar("Item")
 
@@ -81,12 +83,14 @@ def paginate(items: Sequence[Item], page: int) -> tuple[Sequence[Item], int, int
 
 
 def navigation(name: str, page: int, pages: int, target: int = 0, token: str = "") -> list[InlineKeyboardButton]:
+    if pages <= 1:
+        return []
     row = []
     if page:
-        row.append(button("‹ Предыдущая", name, target, page - 1, token))
+        row.append(button("⬅️ Предыдущая", name, target, page - 1, token))
     row.append(button(f"{page + 1} / {pages}", "idle"))
     if page + 1 < pages:
-        row.append(button("Следующая ›", name, target, page + 1, token))
+        row.append(button("Следующая ➡️", name, target, page + 1, token))
     return row
 
 
@@ -97,10 +101,14 @@ def traffic_line(traffic: Traffic, today: bool = False) -> str:
 
 def room_state(room: Room) -> str:
     if room.deleted:
-        return "удалена"
-    if room.last_error and room.last_link != "up" and room.running:
-        return "failed"
-    return "active" if room.running else "inactive"
+        return "🗑 Удалена"
+    if not room.running:
+        return "⚪ Остановлена"
+    if room.last_link == "up":
+        return "🟢 Работает"
+    if room.last_error:
+        return "🔴 Ошибка подключения"
+    return "🟡 Подключается"
 
 
 def origin_message(event: Message | CallbackQuery) -> Message:
@@ -112,9 +120,9 @@ def origin_message(event: Message | CallbackQuery) -> Message:
 
 async def render(event: Message | CallbackQuery, text: str, rows: list[list[InlineKeyboardButton]]) -> None:
     message = origin_message(event)
-    markup = InlineKeyboardMarkup(inline_keyboard=rows)
-    options = {"parse_mode": None, "link_preview_options": LinkPreviewOptions(is_disabled=True), "reply_markup": markup}
-    if isinstance(event, CallbackQuery):
+    markup = InlineKeyboardMarkup(inline_keyboard=[row for row in rows if row])
+    options = {"parse_mode": "HTML", "link_preview_options": LinkPreviewOptions(is_disabled=True), "reply_markup": markup}
+    if isinstance(event, CallbackQuery) and message.text is not None:
         if message.text == text and message.reply_markup == markup:
             return
         try:
@@ -184,12 +192,13 @@ class TelegramUI:
         self.router.message.register(self.room_count, RoomSetup.count, plain_text)
         self.router.message.register(self.vk_link, RoomSetup.vk_link, plain_text)
         self.router.message.register(self.key_name, KeySetup.name, plain_text)
+        self.router.message.register(self.unrecognized)
 
         actions = {
-            self.main_action: ("home", "rooms", "keys", "subs", "status", "archive", "room_add", "key_new"),
+            self.main_action: ("home", "rooms", "keys", "status", "archive", "room_add", "key_new"),
             self.room_action: ("room", "check", "start", "stop", "delete"),
             self.key_action: ("key", "download", "edit", "revoke"),
-            self.room_wizard_action: ("default", "platform", "jitsi", "instance"),
+            self.room_wizard_action: ("default", "platform", "jitsi", "instance", "count"),
             self.key_wizard_action: ("select", "toggle", "select_all", "clear_all", "save"),
             self.confirm_action: ("confirm", "discard"),
             self.cancel: ("cancel",),
@@ -204,19 +213,20 @@ class TelegramUI:
 
     async def command(self, event: Message, command: CommandObject, state: FSMContext) -> None:
         await state.clear()
-        name = command.command
-        if name in ("start", "help", "cancel"):
-            await self.home(event)
-        elif name == "master":
-            await self.send_file(event, self.service.master_subscription(), "lanedeck-master.txt")
-        elif name == "key":
-            key_name = (command.args or "").strip()
-            if not key_name:
-                await event.answer("Укажите имя ключа после /key.", parse_mode=None)
-                return
-            await self.key_card(event, self.service.get_key(key_name).id, 0)
+        if command.command == "help":
+            await render(event, "❔ <b>Как пользоваться LaneDeck</b>\n\n"
+                         "1. В «Комнатах» создайте подключения на сервере.\n"
+                         "2. В «Ключах» выдайте доступ к нужным комнатам.\n"
+                         "3. Скачайте файл ключа и импортируйте его в MultiLane.\n\n"
+                         "📊 В разделе «Сервер» — состояние служб и трафик.\n"
+                         "Все действия доступны кнопками ниже.", [[button("🏠 Меню", "home")]])
         else:
-            await self.open_main(event, state, "subs" if name == "subscriptions" else name, 0)
+            await self.home(event)
+
+    async def unrecognized(self, event: Message, state: FSMContext) -> None:
+        await state.clear()
+        await render(event, "💡 Управление доступно через кнопки. Откройте главное меню, чтобы продолжить.",
+                     [[button("🏠 Меню", "home")]])
 
     async def main_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
         await state.clear()
@@ -227,7 +237,7 @@ class TelegramUI:
             await self.home(event)
         elif name == "rooms":
             await self.rooms(event, page)
-        elif name in ("keys", "subs"):
+        elif name == "keys":
             await self.keys(event, name, page)
         elif name == "status":
             await self.status(event, page)
@@ -242,47 +252,50 @@ class TelegramUI:
         room_count = len(self.service.list_rooms())
         key_count = sum(key.revoked_at is None for key in self.service.list_keys())
         bonding = "включён" if self.service.settings.bonding else "выключен"
-        text = (
-            f"Lanedeck\nКомнат: {room_count} · Ключей: {key_count} · Бондинг {bonding}\n\n"
-            "/rooms — комнаты\n/room_add — создать комнату\n"
-            "/keys — ключи и архив\n/key_new — создать ключ\n/key <имя> — карточка ключа\n"
-            "/subscriptions — персональные файлы\n/master — файл владельца\n/status — состояние сервисов"
-        )
+        text = (f"🎛 <b>LaneDeck</b>\nВаш сервер под рукой.\n\n"
+                f"🚪 Комнаты: <b>{room_count}</b>\n🔑 Действующие ключи: <b>{key_count}</b>\n"
+                f"🔗 Объединение комнат: {bonding}\n\n")
+        text += "Комнат пока нет. Начните с раздела «Комнаты»." if not room_count else "Выберите раздел ниже."
         await render(event, text, [
-            [button("Комнаты", "rooms"), button("Ключи", "keys")],
-            [button("Подписки", "subs"), button("Статус", "status")],
+            [button("🚪 Комнаты", "rooms"), button("🔑 Ключи", "keys")],
+            [button("📊 Сервер", "status")],
         ])
 
     async def rooms(self, event: Message | CallbackQuery, page: int) -> None:
         rooms, page, pages = paginate(self.service.list_rooms(), page)
         rows = [
-            [button(f"{short(room.name, 32)} · {room_state(room)} · {short(room.last_link, 12)}", "room", room.id, page)]
+            [button(f"{room_state(room).split()[0]} {short(room.name, 80)}", "room", room.id, page)]
             for room in rooms
         ]
-        rows += [navigation("rooms", page, pages), [button("Добавить комнату", "room_add"), button("Меню", "home")]]
-        await render(event, "Комнаты" if rooms else "Комнат пока нет.", rows)
+        rows += [navigation("rooms", page, pages),
+                 [button("➕ Добавить комнату", "room_add"), button("🔄 Обновить", "rooms", page=page)],
+                 [button("🏠 Меню", "home")]]
+        text = "🚪 <b>Комнаты</b>\n\nВыберите комнату, чтобы посмотреть трафик или управлять подключением."
+        if not rooms:
+            text = "🚪 <b>Комнаты</b>\n\nЗдесь пока пусто. Добавьте первую комнату — бот поможет с настройкой."
+        await render(event, text, rows)
 
     async def room_card(self, event: Message | CallbackQuery, room: Room, page: int = 0) -> None:
-        reference = room.room_ref.partition(":")[0] if room.platform == "salutejazz" else room.room_ref
+        traffic = self.service.room_traffic(room.id)
         lines = [
-            short(room.name, 140),
-            f"{PLATFORMS.get(room.platform, room.platform)} · {room.transport}",
-            short(reference, 500),
-            f"Релей: {room_state(room)} · link: {short(room.last_link, 30)}",
-            f"Сегодня (UTC): {traffic_line(self.service.room_traffic(room.id), today=True)}",
+            f"🚪 <b>{escape(short(room.name, 140))}</b>",
+            f"{room_state(room)}\n📍 {escape(PLATFORMS.get(room.platform, room.platform))}",
+            f"📈 Сегодня · UTC\n{traffic_line(traffic, today=True)}",
+            f"📦 За всё время\n{traffic_line(traffic)}",
         ]
         if room.last_error:
-            lines += [short(room.last_error, 700), f"journalctl -u {room.unit}"]
-        rows = [[button("К комнатам", "rooms", page=page)]]
+            lines.append(f"⚠️ {escape(short(room.last_error, 700))}")
+        rows = [[button("⬅️ К комнатам", "rooms", page=page), button("🏠 Меню", "home")]]
         if not room.deleted:
-            label, action = ("Стоп", "stop") if room.running else ("Старт", "start")
+            label, action = ("⏸ Остановить", "stop") if room.running else ("▶️ Запустить", "start")
             rows[:0] = [
-                [button("Проверить", "check", room.id, page), button(label, action, room.id, page)],
-                [button("Удалить", "delete", room.id, page)],
+                [button("🔄 Проверить", "check", room.id, page), button(label, action, room.id, page)],
+                [button("🗑 Удалить", "delete", room.id, page)],
             ]
-        await render(event, "\n".join(lines), rows)
+        await render(event, "\n\n".join(lines), rows)
 
     async def room_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
+        await state.clear()
         action = callback_data.name
         room = self.service.get_room(callback_data.target)
         if action == "room":
@@ -292,38 +305,38 @@ class TelegramUI:
             await self.room_card(event, room, callback_data.page)
         elif not room.deleted:
             verb = {"start": "Запустить", "stop": "Остановить", "delete": "Удалить"}[action]
-            text = f"{verb} комнату «{short(room.name, 140)}»?"
+            text = f"❓ <b>{verb} комнату «{escape(short(room.name, 140))}»?</b>"
+            if action == "delete":
+                text += "\n\nОна исчезнет из новых файлов подписок."
             await self.ask_confirmation(event, state, callback_data, text)
 
     async def keys(self, event: Message | CallbackQuery, view: str, page: int) -> None:
         keys = self.service.list_keys()
-        if view == "subs":
-            keys = [key for key in keys if key.revoked_at is None]
         keys, page, pages = paginate(keys, page)
-        lines = ["Персональные подписки" if view == "subs" else "Ключи"]
+        lines = ["🔑 <b>Ключи доступа</b>\nОтдельный ключ для каждого пользователя. Файл подключения — внутри карточки."]
         rows = []
         for key in keys:
             traffic = self.service.key_traffic(key.id)
             status = self.key_state(key, self.service.key_pending(key.id))
             lines.append(
-                f"{short(key.name, 80)} · {status}\n"
-                f"  Всего {traffic_line(traffic)} · Сегодня (UTC) {traffic_line(traffic, today=True)}"
+                f"<b>{escape(short(key.name, 80))}</b> · {status}\n"
+                f"📦 {traffic_line(traffic)}"
             )
-            destination = "download" if view == "subs" else "key"
-            rows.append([button(key.name, destination, key.id)])
+            rows.append([button(f"{status.split()[0]} {key.name}", "key", key.id)])
         if not keys:
-            lines.append("Пока пусто.")
+            lines.append("Ключей пока нет. Создайте первый и выберите комнаты, к которым он получит доступ.")
         rows.append(navigation(view, page, pages))
-        if view == "keys":
-            rows += [[button("Создать ключ", "key_new"), button("Скачать все файлы (ZIP)", "archive")]]
-        rows.append([button("Меню", "home")])
+        rows.append([button("➕ Создать ключ", "key_new")])
+        if keys:
+            rows.append([button("📦 Скачать все файлы (ZIP)", "archive")])
+        rows.append([button("🏠 Меню", "home")])
         await render(event, "\n\n".join(lines), rows)
 
     @staticmethod
     def key_state(key: AccessKey, pending: bool) -> str:
         if key.revoked_at is not None:
-            return "отзывается" if pending else "отозван"
-        return "обновляется" if pending else "действует"
+            return "🟡 Отзывается" if pending else "🚫 Отозван"
+        return "🟡 Применяется" if pending else "🟢 Действует"
 
     async def key_card(self, event: Message | CallbackQuery, key_id: int, page: int) -> None:
         key = self.service.get_key(key_id)
@@ -332,13 +345,13 @@ class TelegramUI:
         rooms, page, pages = paginate(list((all_rooms | pending).values()), page)
         traffic = self.service.key_traffic(key.id)
         lines = [
-            f"{short(key.name, 140)} · {self.key_state(key, bool(pending))}",
-            f"Всего: {traffic_line(traffic)}",
-            f"Сегодня (UTC): {traffic_line(traffic, today=True)}",
+            f"🔑 <b>{escape(short(key.name, 140))}</b>\n{self.key_state(key, bool(pending))}",
+            f"📈 Сегодня · UTC\n{traffic_line(traffic, today=True)}",
+            f"📦 За всё время\n{traffic_line(traffic)}",
         ]
         if pending:
-            lines.append(f"Ожидается подтверждение от релеев: {len(pending)}")
-        lines.append(f"Комнат: {len(all_rooms)}")
+            lines.append(f"⏳ Изменения ещё применяются. Комнат в очереди: {len(pending)}")
+        lines.append(f"🚪 <b>Доступные комнаты: {len(all_rooms)}</b>")
         for room in rooms:
             status = []
             if room.deleted:
@@ -350,16 +363,19 @@ class TelegramUI:
             label = short(room.name, 95)
             if status:
                 label += f" ({', '.join(status)})"
-            lines.append(f"{label}\n  {traffic_line(self.service.key_traffic(key.id, room.id))} за всё время")
+            lines.append(f"{escape(label)}\n{traffic_line(self.service.key_traffic(key.id, room.id))}")
         rows = [navigation("key", page, pages, key.id)]
         if key.revoked_at is None:
             if not pending and any(not room.deleted for room in all_rooms.values()):
-                rows.append([button("Скачать файл", "download", key.id)])
-            rows.append([button("Изменить комнаты", "edit", key.id), button("Отозвать", "revoke", key.id, page)])
-        rows.append([button("К ключам", "keys")])
-        await render(event, "\n".join(lines), rows)
+                rows.append([button("📄 Скачать файл", "download", key.id)])
+            rows.append([button("🚪 Изменить комнаты", "edit", key.id), button("🚫 Отозвать", "revoke", key.id, page)])
+        if pending:
+            rows.append([button("🔄 Обновить", "key", key.id, page)])
+        rows.append([button("⬅️ К ключам", "keys"), button("🏠 Меню", "home")])
+        await render(event, "\n\n".join(lines), rows)
 
     async def key_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
+        await state.clear()
         key_id = callback_data.target
         action = callback_data.name
         if action == "key":
@@ -374,33 +390,35 @@ class TelegramUI:
                 room_ids = [room.id for room in self.service.key_rooms(key_id) if not room.deleted]
                 await self.start_selection(event, state, key.name, key.id, room_ids)
             else:
-                text = f"Отозвать ключ «{short(key.name, 140)}»?"
+                text = (f"🚫 <b>Отозвать ключ «{escape(short(key.name, 140))}»?</b>\n\n"
+                        "Этот ключ больше не сможет подключаться к серверу. Отменить отзыв нельзя.")
                 await self.ask_confirmation(event, state, callback_data, text)
 
     async def status(self, event: Message | CallbackQuery, page: int) -> None:
         summary = await self.service.status()
-        lines = [f"{short(name, 80)}: {short(value, 300)}" for name, value in summary.items()]
-        lines.extend(
-            f"{short(room.name, 90)} · {room_state(room)} · link: {short(room.last_link, 30)}"
-            for room in self.service.list_rooms()
-        )
+        states = {"active": "🟢 Работает", "inactive": "⚪ Остановлен", "failed": "🔴 Ошибка", "missing": "⚪ Не установлен"}
+        lines = [f"<b>{escape(short(name, 80))}</b>\n{escape(states.get(value, short(value, 300)))}" for name, value in summary.items()]
         rows, page, pages = paginate(lines, page)
-        body = "\n".join(rows) or "Сервисы пока не настроены."
-        markup = [navigation("status", page, pages), [button("Комнаты", "rooms"), button("Меню", "home")]]
-        await render(event, f"Состояние сервисов\n\n{body}", markup)
+        body = "\n\n".join(rows) or "Сервисы пока не настроены."
+        markup = [navigation("status", page, pages), [button("🔄 Обновить", "status", page=page), button("🏠 Меню", "home")]]
+        await render(event, f"📊 <b>Сервер</b>\n\n{body}\n\n<i>Статистика обновляется раз в минуту. Сутки считаются по UTC.</i>", markup)
 
     async def send_key(self, event: Message | CallbackQuery, key_id: int) -> None:
         await self.send_file(event, self.service.key_subscription(key_id), f"lanedeck-key-{key_id}.txt")
 
     @staticmethod
     async def send_file(event: Message | CallbackQuery, content: bytes, filename: str) -> None:
-        await origin_message(event).answer_document(BufferedInputFile(content, filename))
+        await origin_message(event).answer_document(
+            BufferedInputFile(content, filename),
+            caption="📦 Персональные подписки для MultiLane." if filename.endswith(".zip") else "📄 Импортируйте этот файл в MultiLane, чтобы подключиться.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button("🔑 Ключи", "keys"), button("🏠 Меню", "home")]]),
+        )
 
     async def start_room_wizard(self, event: Message | CallbackQuery, state: FSMContext) -> None:
         token = await self.begin(state, RoomSetup.name)
-        await render(event, "Введите имя комнаты или используйте её будущий slug.", [
-            [button("Имя по умолчанию", "default", token=token)],
-            [button("Отмена", "cancel", token=token)],
+        await render(event, "➕ <b>Новая комната</b>\n\nКак её назвать? Напишите имя или оставьте автоматическое.", [
+            [button("🎲 Имя по умолчанию", "default", token=token)],
+            [button("✖️ Отмена", "cancel", token=token), button("🏠 Меню", "home")],
         ])
 
     async def room_name(self, event: Message, state: FSMContext) -> None:
@@ -413,13 +431,13 @@ class TelegramUI:
         data = await state.update_data(room_name=name)
         await state.set_state(RoomSetup.platform)
         token = data["token"]
-        rows = [[button(label, "platform", target=index, token=token)] for index, label in enumerate(PLATFORMS.values())]
-        rows.append([button("Отмена", "cancel", token=token)])
-        await render(event, "Выберите платформу комнаты.", rows)
+        rows = [[button(f"{icon} {label}", "platform", target=index, token=token)] for index, (icon, label) in enumerate(zip(("🌐", "💬", "🎷"), PLATFORMS.values()))]
+        rows.append([button("✖️ Отмена", "cancel", token=token), button("🏠 Меню", "home")])
+        await render(event, "📍 <b>Площадка</b>\n\nГде создать комнату?", rows)
 
     async def room_wizard_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
         action = callback_data.name
-        if action in ("jitsi", "instance"):
+        if action in ("jitsi", "instance", "count"):
             expected = RoomSetup.count
         else:
             expected = RoomSetup.name if action == "default" else RoomSetup.platform
@@ -437,9 +455,12 @@ class TelegramUI:
                 await self.ask_room_count(event, state, "jitsi", token)
             elif platform == "vkcalls":
                 await state.set_state(RoomSetup.vk_link)
-                await render(event, "Пришлите ссылку на звонок VK Calls.", [[button("Отмена", "cancel", token=token)]])
+                await render(event, "💬 <b>VK Calls</b>\n\nСоздайте звонок в VK и пришлите ссылку для подключения.",
+                             [[button("✖️ Отмена", "cancel", token=token), button("🏠 Меню", "home")]])
             else:
                 await self.ask_room_count(event, state, platform, token)
+        elif action == "count":
+            await self.select_room_count(event, state, callback_data.target)
         elif action == "jitsi":
             await self.pick_jitsi(event, callback_data.page, token)
         else:
@@ -455,8 +476,8 @@ class TelegramUI:
             [button(instance, "instance", target=index, token=token)]
             for index, instance in enumerate(instances, page * PAGE_SIZE)
         ]
-        rows += [navigation("jitsi", page, pages, token=token), [button("Отмена", "cancel", token=token)]]
-        text = "Выберите инстанс Jitsi." if instances else "Инстансы Jitsi не настроены."
+        rows += [navigation("jitsi", page, pages, token=token), [button("✖️ Отмена", "cancel", token=token), button("🏠 Меню", "home")]]
+        text = "🌐 <b>Сервер Jitsi</b>\n\nВыберите площадку для комнат." if instances else "⚠️ Серверы Jitsi не настроены."
         await render(event, text, rows)
 
     async def vk_link(self, event: Message, state: FSMContext) -> None:
@@ -466,8 +487,10 @@ class TelegramUI:
     async def ask_room_count(self, event: Message | CallbackQuery, state: FSMContext, platform: str, token: str) -> None:
         await state.update_data(room_platform=platform)
         await state.set_state(RoomSetup.count)
-        await render(event, "Сколько комнат создать? Напишите число от 1 до 20.", [
-            [button("Отмена", "cancel", token=token)],
+        await render(event, "🔢 <b>Количество комнат</b>\n\nВыберите число кнопкой или напишите своё — от 1 до 20.", [
+            [button(str(count), "count", target=count, token=token) for count in (1, 4, 8)],
+            [button(str(count), "count", target=count, token=token) for count in (12, 16, 20)],
+            [button("✖️ Отмена", "cancel", token=token), button("🏠 Меню", "home")],
         ])
 
     async def room_count(self, event: Message, state: FSMContext) -> None:
@@ -475,6 +498,9 @@ class TelegramUI:
             count = int(event.text.strip())
         except ValueError:
             raise ValueError("Нужно целое число от 1 до 20.") from None
+        await self.select_room_count(event, state, count)
+
+    async def select_room_count(self, event: Message | CallbackQuery, state: FSMContext, count: int) -> None:
         if not 1 <= count <= 20:
             raise ValueError("Нужно число от 1 до 20.")
         data = await state.update_data(room_count=count)
@@ -485,7 +511,7 @@ class TelegramUI:
 
     async def submit_room(self, event: Message | CallbackQuery, state: FSMContext, name: str, platform: str, reference: str | None = None, count: int = 1) -> None:
         plural = f"комнаты: {count}. Релеи могут запускаться до 90 секунд." if count > 1 else "комнату. Релей может запускаться до 90 секунд."
-        await origin_message(event).answer(f"Создаю {plural}", parse_mode=None)
+        await origin_message(event).answer(f"⏳ Создаю {plural}", parse_mode=None)
         created = []
         try:
             for index in range(count):
@@ -494,7 +520,7 @@ class TelegramUI:
         except Exception:
             if created:
                 await origin_message(event).answer(
-                    f"Создано комнат: {len(created)} из {count}. Остановка из-за ошибки.", parse_mode=None,
+                    f"⚠️ Создано комнат: {len(created)} из {count}. Остановка из-за ошибки.", parse_mode=None,
                 )
             raise
         warning = memory_warning()
@@ -508,7 +534,13 @@ class TelegramUI:
 
     async def start_key_wizard(self, event: Message | CallbackQuery, state: FSMContext) -> None:
         token = await self.begin(state, KeySetup.name)
-        await render(event, "Введите имя нового ключа.", [[button("Отмена", "cancel", token=token)]])
+        if not self.service.list_rooms():
+            await state.clear()
+            await render(event, "🚪 <b>Сначала добавьте комнату</b>\n\nКлючу нужен хотя бы один доступный сервер.",
+                         [[button("➕ Добавить комнату", "room_add"), button("🏠 Меню", "home")]])
+            return
+        await render(event, "🔑 <b>Новый ключ</b>\n\nКому выдаём доступ? Напишите имя пользователя или устройства.",
+                     [[button("✖️ Отмена", "cancel", token=token), button("🏠 Меню", "home")]])
 
     async def key_name(self, event: Message, state: FSMContext) -> None:
         name = clean_name(event.text)
@@ -524,17 +556,18 @@ class TelegramUI:
     async def room_picker(self, event: Message | CallbackQuery, rooms: list[Room], selected: set[int], page: int, token: str) -> None:
         page_rooms, page, pages = paginate(rooms, page)
         rows = [
-            [button(f"{'✓' if room.id in selected else '○'} {short(room.name, 56)}", "toggle", room.id, page, token)]
+            [button(f"{'✅' if room.id in selected else '▫️'} {short(room.name, 80)}", "toggle", room.id, page, token)]
             for room in page_rooms
         ]
         rows.append(navigation("select", page, pages, token=token))
         if rooms:
             rows.append([
-                button("Выбрать все", "select_all", page=page, token=token),
-                button("Снять выбор", "clear_all", page=page, token=token),
+                button("☑️ Выбрать все", "select_all", page=page, token=token),
+                button("▫️ Снять выбор", "clear_all", page=page, token=token),
             ])
-        rows.append([button("Сохранить", "save", token=token), button("Отмена", "cancel", token=token)])
-        await render(event, f"Выберите комнаты для ключа. Выбрано {len(selected)} из {len(rooms)}.", rows)
+        rows.append([button("💾 Сохранить", "save", token=token), button("✖️ Отмена", "cancel", token=token)])
+        rows.append([button("🏠 Меню", "home")])
+        await render(event, f"🚪 <b>Комнаты для ключа</b>\n\nОтметьте нужные подключения.\nВыбрано: <b>{len(selected)} из {len(rooms)}</b>.", rows)
 
     async def key_wizard_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
         data = await self.wizard(state, callback_data.token, KeySetup.rooms)
@@ -565,7 +598,7 @@ class TelegramUI:
 
     async def ask_confirmation(self, event: CallbackQuery, state: FSMContext, action: Action, text: str) -> None:
         token = await self.begin(state, Confirmation.waiting, operation=action.name, target=action.target, page=action.page)
-        await render(event, text, [[button("Подтвердить", "confirm", token=token), button("Отмена", "discard", token=token)]])
+        await render(event, text, [[button("✅ Подтвердить", "confirm", token=token), button("↩️ Назад", "discard", token=token)]])
 
     async def confirm_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
         data = await self.wizard(state, callback_data.token, Confirmation.waiting)
@@ -587,8 +620,9 @@ class TelegramUI:
             await self.room_card(event, room, page)
 
     async def cancel(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
+        await self.wizard(state, callback_data.token)
         await state.clear()
-        await render(event, "Действие отменено.", [[button("Меню", "home")]])
+        await self.home(event)
 
     async def idle(self, event: CallbackQuery) -> None:
         pass
@@ -601,7 +635,7 @@ class TelegramUI:
         self.owner_id = event.from_user.id
         LOG.info("Владелец привязан: %s", self.owner_id)
         await origin_message(event).answer(
-            "Владелец привязан. Это сообщение и все будущие команды доступны только вам.",
+            "✅ Владелец привязан. Управление ботом доступно только вам, в этом личном чате.",
             parse_mode=None,
         )
         await self.home(event)
@@ -625,3 +659,11 @@ def create_dispatcher(service: Service, owner_id: int, on_bind=None) -> Dispatch
     dispatcher = Dispatcher(storage=MemoryStorage(), events_isolation=SimpleEventIsolation())
     dispatcher.include_router(TelegramUI(service, owner_id, on_bind).router)
     return dispatcher
+
+
+async def configure_menu(bot: Bot) -> None:
+    await bot.set_my_commands([
+        BotCommand(command="start", description="🏠 Главное меню"),
+        BotCommand(command="help", description="❔ Как пользоваться ботом"),
+        BotCommand(command="cancel", description="✖️ Отменить текущее действие"),
+    ])

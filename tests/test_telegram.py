@@ -9,7 +9,7 @@ pytest.importorskip("aiogram")
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import EditMessageText, SendDocument, SendMessage
-from aiogram.types import Chat, Message, Update
+from aiogram.types import Chat, Document, Message, Update
 
 
 OWNER = 42
@@ -29,6 +29,17 @@ class RecordingSession(BaseSession):
 
     async def make_request(self, bot, method, timeout=None):
         self.requests.append(method)
+        if isinstance(method, SendDocument):
+            message = Message(
+                message_id=len(self.requests) + 1000,
+                date=datetime.now(timezone.utc),
+                chat=Chat(id=method.chat_id, type="private"),
+                document=Document(file_id="file", file_unique_id="file"),
+                caption=method.caption,
+                reply_markup=method.reply_markup,
+            )
+            self.messages[message.message_id] = message
+            return message
         if isinstance(method, (SendMessage, EditMessageText)):
             message_id = getattr(method, "message_id", None) or len(self.requests) + 1000
             message = Message(
@@ -47,10 +58,21 @@ class OwnerChat:
     def __init__(self, service, owner=OWNER, on_bind=None):
         from lanedeck.telegram import create_dispatcher
 
+        for name in ("list_rooms", "list_keys"):
+            if not hasattr(service, name):
+                setattr(service, name, lambda: [])
+        if not hasattr(service, "settings"):
+            service.settings = SimpleNamespace(bonding=False)
+        if not hasattr(service.settings, "bonding"):
+            service.settings.bonding = False
         self.dispatcher = create_dispatcher(service, owner, on_bind)
         self.session = RecordingSession()
         self.bot = Bot(token="123456:fake", session=self.session)
         self.update_id = 0
+
+    async def open(self, section):
+        await self.message("/start")
+        await self.click(section)
 
     async def message(self, text, actor=OWNER, chat_id=OWNER, chat_type="private"):
         await self.feed(
@@ -123,14 +145,15 @@ def test_only_owner_private_updates_can_download_files():
     archive = b"secret archive"
     chat = OwnerChat(
         SimpleNamespace(
-            list_keys=lambda: [],
-            master_subscription=lambda: b"master",
+            list_keys=lambda: [SimpleNamespace(id=1, name="Пользователь", revoked_at=None)],
+            key_traffic=lambda key_id: SimpleNamespace(up=0, down=0, today_up=0, today_down=0),
+            key_pending=lambda key_id: [],
             subscriptions_archive=lambda: archive,
         )
     )
 
     async def scenario():
-        await chat.message("/keys")
+        await chat.open("Ключи")
         keys_menu = list(chat.session.messages.values())[-1]
         archive_button = chat.button("Скачать все файлы", keys_menu)
         chat.session.requests.clear()
@@ -142,10 +165,9 @@ def test_only_owner_private_updates_can_download_files():
         await chat.callback(archive_button, chat_id=99)
         assert chat.session.requests == []
 
-        await chat.message("/master")
         await chat.callback(archive_button, message=keys_menu)
         documents = [method for method in chat.session.requests if isinstance(method, SendDocument)]
-        assert [method.document.data for method in documents] == [b"master", archive]
+        assert [method.document.data for method in documents] == [archive]
         assert all(method.chat_id == OWNER for method in documents)
 
     asyncio.run(scenario())
@@ -174,7 +196,8 @@ def test_key_room_selection_preserves_changes_across_pages():
     )
 
     async def scenario():
-        await chat.message("/key_new")
+        await chat.open("Ключи")
+        await chat.click("Создать ключ")
         await chat.message(key.name)
         await chat.click("Выбрать все")
         await chat.click("Следующая")
@@ -212,7 +235,8 @@ def test_room_wizard_uses_configured_jitsi_instance_and_default_name():
     )
 
     async def scenario():
-        await chat.message("/room_add")
+        await chat.open("Комнаты")
+        await chat.click("Добавить комнату")
         await chat.click("Имя по умолчанию")
         await chat.click("Mamba")
         await chat.message("2")
@@ -234,7 +258,8 @@ def test_room_batch_creates_named_rooms_for_salutejazz():
     chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=lambda: []))
 
     async def scenario():
-        await chat.message("/room_add")
+        await chat.open("Комнаты")
+        await chat.click("Добавить комнату")
         await chat.message("Пачка")
         await chat.click("SaluteJazz")
         await chat.message("abc")
@@ -288,12 +313,12 @@ def test_room_stop_requires_confirmation_and_cannot_be_replayed():
     )
 
     async def scenario():
-        await chat.message("/rooms")
+        await chat.open("Комнаты")
         await chat.click("Комната 9")
         room_message = list(chat.session.messages.values())[-1]
         assert "secretpass" not in room_message.text
 
-        await chat.click("Стоп")
+        await chat.click("Остановить")
         confirmation = list(chat.session.messages.values())[-1]
         confirm_data = confirmation.reply_markup.inline_keyboard[0][0].callback_data
         assert changes == []
@@ -328,13 +353,13 @@ def test_first_message_binds_owner_once(tmp_path):
     assert saved == [777]
     texts = [method.text for method in chat.session.requests if isinstance(method, SendMessage)]
     assert any("Владелец привязан" in text for text in texts)
-    assert any("Lanedeck" in text for text in texts)
+    assert any("LaneDeck" in text for text in texts)
 
     before = len(chat.session.requests)
     asyncio.run(chat.message("привет", actor=999, chat_id=999))
     assert len(chat.session.requests) == before
 
-    asyncio.run(chat.message("/status", actor=777, chat_id=777))
+    asyncio.run(chat.message("/start", actor=777, chat_id=777))
     assert len(chat.session.requests) > before
 
 
@@ -347,3 +372,177 @@ def test_settings_allow_zero_owner(tmp_path):
     config.write_text('token = "123456:abc"\nowner_id = -1\n')
     with pytest.raises(ValueError):
         Settings.load(config)
+
+
+def test_home_has_three_main_buttons_without_a_command_wall():
+    from lanedeck.telegram import Action
+
+    chat = OwnerChat(SimpleNamespace())
+
+    async def scenario():
+        await chat.message('/start')
+        message = list(chat.session.messages.values())[-1]
+        actions = [Action.unpack(button.callback_data).name for row in message.reply_markup.inline_keyboard for button in row]
+        assert actions == ['rooms', 'keys', 'status']
+        assert '/master' not in message.text
+        assert '/room_add' not in message.text
+        assert 'LaneDeck' in message.text
+        assert 'пока нет' in message.text
+
+    asyncio.run(scenario())
+
+
+def test_master_command_cannot_download_an_owner_subscription():
+    chat = OwnerChat(SimpleNamespace(master_subscription=lambda: b'master-secret'))
+
+    async def scenario():
+        await chat.message('/master')
+        assert not any(isinstance(method, SendDocument) for method in chat.session.requests)
+        message = list(chat.session.messages.values())[-1]
+        assert chat.button('Меню', message)
+
+    asyncio.run(scenario())
+
+
+def test_room_count_can_be_chosen_with_buttons_and_stale_choices_are_rejected():
+    created = []
+
+    async def create_room(name, platform, reference):
+        created.append((name, platform, reference))
+        return room(len(created), platform=platform, reference='room')
+
+    chat = OwnerChat(SimpleNamespace(create_room=create_room))
+
+    async def scenario():
+        await chat.open('Комнаты')
+        await chat.click('Добавить комнату')
+        await chat.message('Группа')
+        await chat.click('SaluteJazz')
+        count_message = list(chat.session.messages.values())[-1]
+        four = chat.button('4', count_message)
+        await chat.callback(four, message=count_message)
+        assert created == [(f'Группа-{number}', 'salutejazz', None) for number in range(1, 5)]
+        await chat.callback(four, message=count_message)
+        assert len(created) == 4
+
+    asyncio.run(scenario())
+
+
+def test_menu_navigation_cancels_room_creation():
+    chat = OwnerChat(SimpleNamespace())
+
+    async def scenario():
+        await chat.open('Комнаты')
+        await chat.click('Добавить комнату')
+        await chat.click('Меню')
+        await chat.message('Это уже не имя комнаты')
+        message = list(chat.session.messages.values())[-1]
+        assert 'имя' not in message.text.lower()
+        assert chat.button('Меню', message)
+
+    asyncio.run(scenario())
+
+
+def test_room_names_are_escaped_in_formatted_cards():
+    existing = room(1)
+    existing.name = '<b>Чужая разметка</b> & друзья'
+    traffic = SimpleNamespace(up=0, down=0, today_up=0, today_down=0)
+    chat = OwnerChat(SimpleNamespace(list_rooms=lambda: [existing], get_room=lambda room_id: existing, room_traffic=lambda room_id: traffic))
+
+    async def scenario():
+        await chat.open('Комнаты')
+        await chat.click('Чужая разметка')
+        message = list(chat.session.messages.values())[-1]
+        assert '&lt;b&gt;Чужая разметка&lt;/b&gt; &amp; друзья' in message.text
+        method = next(method for method in reversed(chat.session.requests) if isinstance(method, (SendMessage, EditMessageText)))
+        assert method.parse_mode == 'HTML'
+
+    asyncio.run(scenario())
+
+
+def test_telegram_command_menu_only_has_start_help_and_cancel():
+    from aiogram.methods import SetMyCommands
+    from lanedeck.telegram import configure_menu
+
+    chat = OwnerChat(SimpleNamespace())
+
+    async def scenario():
+        await configure_menu(chat.bot)
+        request = next(method for method in chat.session.requests if isinstance(method, SetMyCommands))
+        assert [command.command for command in request.commands] == ['start', 'help', 'cancel']
+
+    asyncio.run(scenario())
+
+
+def test_downloaded_files_keep_navigation_buttons():
+    chat = OwnerChat(SimpleNamespace(key_subscription=lambda key_id: b'personal-file'))
+
+    async def scenario():
+        from lanedeck.telegram import Action
+        await chat.callback(Action(name='download', target=1).pack())
+        document = next(method for method in chat.session.requests if isinstance(method, SendDocument))
+        assert document.document.data == b'personal-file'
+        assert document.caption
+        actions = [Action.unpack(button.callback_data).name for row in document.reply_markup.inline_keyboard for button in row]
+        assert actions == ['keys', 'home']
+        await chat.click('Ключи')
+        assert isinstance(chat.session.requests[-1], SendMessage)
+        assert 'Ключи доступа' in chat.session.requests[-1].text
+
+    asyncio.run(scenario())
+
+
+def test_server_status_is_readable_and_refreshable():
+    async def status():
+        return {'BondMux': 'active', 'Xray': 'failed', 'Трафик за сутки (UTC)': '↑ 1 KiB ↓ 2 KiB'}
+
+    chat = OwnerChat(SimpleNamespace(status=status))
+
+    async def scenario():
+        await chat.open('Сервер')
+        message = list(chat.session.messages.values())[-1]
+        assert '🟢 Работает' in message.text
+        assert '🔴 Ошибка' in message.text
+        assert 'active' not in message.text
+        assert chat.button('Обновить', message)
+        await chat.click('Обновить')
+
+    asyncio.run(scenario())
+
+
+def test_room_count_callback_enforces_limit():
+    from lanedeck.telegram import Action
+
+    chat = OwnerChat(SimpleNamespace())
+
+    async def scenario():
+        await chat.open('Комнаты')
+        await chat.click('Добавить комнату')
+        await chat.message('Комната')
+        await chat.click('SaluteJazz')
+        message = list(chat.session.messages.values())[-1]
+        choice = Action.unpack(chat.button('4', message))
+        choice.target = 21
+        await chat.callback(choice.pack(), message=message)
+        assert 'от 1 до 20' in chat.session.requests[-1].text
+
+    asyncio.run(scenario())
+
+
+def test_old_cancel_button_does_not_cancel_a_new_wizard():
+    chat = OwnerChat(SimpleNamespace())
+
+    async def scenario():
+        await chat.open('Комнаты')
+        await chat.click('Добавить комнату')
+        old_message = list(chat.session.messages.values())[-1]
+        old_cancel = chat.button('Отмена', old_message)
+        await chat.click('Меню')
+        await chat.click('Комнаты')
+        await chat.click('Добавить комнату')
+        await chat.callback(old_cancel, message=old_message)
+        await chat.message('Новая встреча')
+        message = list(chat.session.messages.values())[-1]
+        assert chat.button('SaluteJazz', message)
+
+    asyncio.run(scenario())
