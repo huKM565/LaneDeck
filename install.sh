@@ -145,20 +145,21 @@ fi
 token=${BOT_TOKEN:-}
 owner=${OWNER_ID:-}
 if [ "$upgrade" = false ]; then
-    if [ -z "$token$owner" ] && [ ! -t 0 ] && [ -e /dev/tty ]; then
-        exec < /dev/tty
+    tty_in=/dev/stdin
+    if [ ! -t 0 ] && [ -e /dev/tty ]; then
+        tty_in=/dev/tty
     fi
-    if [ -z "$token" ] && [ ! -t 0 ]; then
+    if [ -z "$token" ] && [ "$tty_in" = /dev/stdin ] && [ ! -t 0 ]; then
         die "Не передан BOT_TOKEN (переменная окружения или ввод с терминала)."
     fi
     if [ -z "$token" ]; then
         printf 'Токен Telegram-бота: '
-        IFS= read -rs token
+        IFS= read -rs token < "$tty_in"
         printf '\n'
     fi
     if [ -z "$owner" ]; then
         printf 'ID владельца в Telegram (Enter — владельцем станет тот, кто первый напишет боту): '
-        IFS= read -r owner
+        IFS= read -r owner < "$tty_in"
     fi
     owner=${owner:-0}
 fi

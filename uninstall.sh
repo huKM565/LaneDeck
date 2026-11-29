@@ -82,11 +82,12 @@ done
 [ "$purge" = true ] && printf '  %s/bondmux.yaml, xray.json\n' "$olcrtc_dir"
 
 if [ "$yes" = false ]; then
+    tty_in=/dev/stdin
     if [ ! -t 0 ] && [ -e /dev/tty ]; then
-        exec < /dev/tty
+        tty_in=/dev/tty
     fi
     printf 'Продолжить? [y/N]: '
-    IFS= read -r answer
+    IFS= read -r answer < "$tty_in"
     case "$answer" in
         y|Y|yes|YES|д|Д|да|ДА) ;;
         *) die "Отменено." ;;
