@@ -276,6 +276,55 @@ def test_room_batch_creates_named_rooms_for_jitsi():
     asyncio.run(scenario())
 
 
+def test_vkcalls_batch_takes_all_links_in_one_message():
+    created = []
+    counter = iter(range(1, 100))
+
+    async def create_room(name, platform, reference):
+        created.append((name, platform, reference))
+        return room(next(counter), platform=platform, reference=reference)
+
+    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=lambda: []))
+
+    async def scenario():
+        await chat.open("Комнаты")
+        await chat.click("Добавить комнату")
+        await chat.message("Звонки")
+        await chat.click("VK Calls")
+        await chat.message("3")
+        await chat.message("https://vk.ru/call/join/aaa\nhttps://vk.ru/call/join/bbb\nhttps://vk.ru/call/join/ccc")
+        assert created == [("Звонки-1", "vkcalls", "https://vk.ru/call/join/aaa"),
+                           ("Звонки-2", "vkcalls", "https://vk.ru/call/join/bbb"),
+                           ("Звонки-3", "vkcalls", "https://vk.ru/call/join/ccc")]
+
+    asyncio.run(scenario())
+
+
+def test_vkcalls_batch_rejects_wrong_link_count_and_stays_in_wizard():
+    created = []
+
+    async def create_room(name, platform, reference):
+        created.append((name, platform, reference))
+        return room(len(created) + 1, platform=platform, reference=reference)
+
+    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=lambda: []))
+
+    async def scenario():
+        await chat.open("Комнаты")
+        await chat.click("Добавить комнату")
+        await chat.message("Две")
+        await chat.click("VK Calls")
+        await chat.message("2")
+        await chat.message("https://vk.ru/call/join/aaa")
+        assert created == []
+        assert "ровно 2" in chat.session.requests[-1].text
+        await chat.message("https://vk.ru/call/join/aaa\nhttps://vk.ru/call/join/bbb")
+        assert created == [("Две-1", "vkcalls", "https://vk.ru/call/join/aaa"),
+                           ("Две-2", "vkcalls", "https://vk.ru/call/join/bbb")]
+
+    asyncio.run(scenario())
+
+
 def test_salutejazz_asks_for_existing_meeting_code_and_password():
     created = []
 

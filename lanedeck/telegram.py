@@ -456,9 +456,7 @@ class TelegramUI:
             if platform == "jitsi":
                 await self.ask_room_count(event, state, "jitsi", token)
             elif platform == "vkcalls":
-                await state.set_state(RoomSetup.vk_link)
-                await render(event, "💬 <b>VK Calls</b>\n\nСоздайте звонок в VK и пришлите ссылку для подключения.",
-                             [[button("✖️ Отмена", "cancel", token=token), button("🏠 Меню", "home")]])
+                await self.ask_room_count(event, state, "vkcalls", token)
             else:
                 await state.update_data(room_platform=platform)
                 await state.set_state(RoomSetup.jazz_link)
@@ -487,7 +485,15 @@ class TelegramUI:
 
     async def vk_link(self, event: Message, state: FSMContext) -> None:
         data = await state.get_data()
-        await self.submit_room(event, state, data["room_name"], "vkcalls", event.text.strip())
+        count = data.get("room_count", 1)
+        links = [line.strip() for line in event.text.splitlines() if line.strip()]
+        if len(links) != count:
+            await origin_message(event).answer(
+                f"Нужно ровно {count} {'ссылка' if count == 1 else 'ссылок'} — по одной на строку. Отправьте заново.",
+                parse_mode=None,
+            )
+            return
+        await self.submit_room(event, state, data["room_name"], "vkcalls", links[0] if count == 1 else links, count)
 
     async def jazz_link(self, event: Message, state: FSMContext) -> None:
         data = await state.get_data()
@@ -515,17 +521,24 @@ class TelegramUI:
         data = await state.update_data(room_count=count)
         if data.get("room_platform") == "jitsi":
             await self.pick_jitsi(event, 0, data["token"])
+            return
+        await state.set_state(RoomSetup.vk_link)
+        if count == 1:
+            text = "💬 <b>VK Calls</b>\n\nСоздайте звонок в VK и пришлите ссылку для подключения."
         else:
-            await self.submit_room(event, state, data["room_name"], data["room_platform"], None, count)
+            text = (f"💬 <b>VK Calls</b>\n\nПришлите {count} ссылок на звонки — по одной на строку, "
+                    "в одном сообщении. Создайте их заранее в VK.")
+        await render(event, text, [[button("✖️ Отмена", "cancel", token=data["token"]), button("🏠 Меню", "home")]])
 
-    async def submit_room(self, event: Message | CallbackQuery, state: FSMContext, name: str, platform: str, reference: str | None = None, count: int = 1) -> None:
+    async def submit_room(self, event: Message | CallbackQuery, state: FSMContext, name: str, platform: str, reference: str | list[str] | None = None, count: int = 1) -> None:
         plural = f"комнаты: {count}. Релеи могут запускаться до 90 секунд." if count > 1 else "комнату. Релей может запускаться до 90 секунд."
         await origin_message(event).answer(f"⏳ Создаю {plural}", parse_mode=None)
         created = []
         try:
             for index in range(count):
                 room_name = f"{name}-{index + 1}" if count > 1 and name else name
-                created.append(await self.service.create_room(room_name, platform, reference))
+                reference_at = reference[index] if isinstance(reference, list) else reference
+                created.append(await self.service.create_room(room_name, platform, reference_at))
         except Exception:
             if created:
                 await origin_message(event).answer(
