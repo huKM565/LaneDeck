@@ -29,7 +29,7 @@ def create_config(path, bonding):
     token = os.environ.get("LANEDECK_SETUP_TOKEN", "")
     owner = os.environ.get("LANEDECK_SETUP_OWNER", "")
     if not sys.stdin.isatty() and not token:
-        raise ValueError("Для неинтерактивной установки передайте --token.")
+        raise ValueError("Для неинтерактивной установки передайте переменную окружения LANEDECK_SETUP_TOKEN.")
     token = token or getpass.getpass("Токен Telegram-бота: ").strip()
     if not owner and sys.stdin.isatty():
         owner = input("ID владельца в Telegram (Enter — владельцем станет тот, кто первый напишет боту): ").strip()
@@ -59,6 +59,7 @@ def create_config(path, bonding):
             raise ValueError("Проверьте UUID для --bond-uuid.") from None
         lines.append(f'bond_uuid = "{bond_uuid}"')
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.chmod(path, 0o600)
 
 
 def load_config(path):
@@ -80,15 +81,25 @@ def inspect_config(path):
 
 
 def render_bonding(destination, bond_uuid):
+    try:
+        normalized = str(uuid.UUID(bond_uuid))
+    except (TypeError, ValueError):
+        raise ValueError("Требуется корректный UUID бондинга.") from None
+    directory = Path(destination)
     for name in ("bondmux.yaml", "xray.json"):
         template = (TEMPLATES / f"{name}.in").read_text(encoding="utf-8")
-        (destination / name).write_text(template.replace("@BOND_UUID@", bond_uuid), encoding="utf-8")
+        target = directory / name
+        target.write_text(template.replace("@BOND_UUID@", normalized), encoding="utf-8")
+        os.chmod(target, 0o600)
 
 
 def check_elf(path, architecture):
     with path.open("rb") as stream:
         header = stream.read(64)
-    machine = {"amd64": 62, "arm64": 183}[architecture]
+    try:
+        machine = {"amd64": 62, "arm64": 183}[architecture]
+    except KeyError:
+        raise ValueError(f"Неизвестная архитектура {architecture!r}.") from None
     if (
         len(header) < 64
         or header[:7] != b"\x7fELF\x02\x01\x01"
@@ -99,7 +110,11 @@ def check_elf(path, architecture):
 
 
 def verify_telegram(path, method):
+    if method not in ("getMe", "sendMessage"):
+        raise ValueError("Разрешены проверки Telegram: getMe и sendMessage.")
     token, owner = credentials(load_config(path))
+    if method == "sendMessage" and owner == 0:
+        raise ValueError("Владелец ещё не привязан (owner_id = 0).")
     request = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}")
     if method == "sendMessage":
         request.data = urllib.parse.urlencode({"chat_id": owner, "text": "Lanedeck запущен. Откройте /start."}).encode()
@@ -122,6 +137,8 @@ def verify_telegram(path, method):
 
 def main(action, path, *arguments):
     path = Path(path)
+    if action != "inspect" and not arguments:
+        sys.exit(f"Lanedeck: действию {action} нужен дополнительный аргумент.")
     try:
         match action:
             case "create":
@@ -134,6 +151,8 @@ def main(action, path, *arguments):
                 check_elf(path, arguments[0])
             case "telegram":
                 verify_telegram(path, arguments[0])
+            case _:
+                raise ValueError(f"Неизвестное действие {action!r}.")
     except (OSError, ValueError, EOFError) as error:
         sys.exit(f"Lanedeck: {error}")
 

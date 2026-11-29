@@ -80,7 +80,7 @@ sudo ./install.sh --upgrade
 |---|---|
 | `/start`, `/help` | сводка и кнопки |
 | `/rooms` | комнаты со статусами |
-| `/room_add` | создать комнату: Mamba/Jitsi, VK Calls или SaluteJazz |
+| `/room_add` | создать комнату (пачкой до 20): Mamba/Jitsi, VK Calls или SaluteJazz |
 | `/keys` | ключи, трафик и ZIP со всеми файлами |
 | `/key_new` | создать персональный ключ |
 | `/key <имя>` | карточка ключа: комнаты, трафик, файл, отзыв |

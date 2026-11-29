@@ -77,11 +77,11 @@ trap 'rm -rf -- "$work"' 0
 
 down() {
     printf 'Скачиваю %s\n' "$3"
-    curl -fSL --progress-bar --retry 3 --connect-timeout 15 --max-time 600 -o "$2" -- "$1" \
+    curl -fSL --proto "=https" --proto-redir "=https" --progress-bar --retry 3 --connect-timeout 15 --max-time 600 -o "$2" -- "$1" \
         || die "Не удалось скачать $3."
 }
 
-if [ "$check" = false ] && ! command -v curl >/dev/null; then
+if ! command -v curl >/dev/null; then
     command -v apt-get >/dev/null || die "Нужен curl или apt-get."
     printf '%s\n' 'apt: устанавливаю curl...'
     apt-get -o DPkg::Lock::Timeout=600 update -qq || die "Не удалось обновить индекс пакетов."
@@ -164,7 +164,11 @@ if [ "$upgrade" = false ]; then
 fi
 
 printf '%s\n' 'Запускаю установщик: apt, Python venv и pip — это займёт пару минут, прогресс будет виден.'
-LANEDECK_INSTALL_TOKEN="$token" LANEDECK_INSTALL_OWNER="$owner" bash "${installer[@]}"
+if [ "$upgrade" = true ]; then
+    bash "${installer[@]}"
+else
+    LANEDECK_INSTALL_TOKEN="$token" LANEDECK_INSTALL_OWNER="$owner" bash "${installer[@]}"
+fi
 if [ "$upgrade" = true ]; then
     printf 'Lanedeck обновлен.\n'
 else

@@ -29,6 +29,13 @@ class Relay:
     async def create_room(self, room, secrets):
         self.rings[room.id] = set(secrets)
 
+    async def remove_room(self, room):
+        raise RuntimeError("Юнит комнаты не удаляется.")
+
+    async def stop_room(self, room):
+        self.stopped = getattr(self, "stopped", set())
+        self.stopped.add(room.id)
+
     async def apply_ring(self, room, secrets):
         if room.id in self.failed_rooms:
             raise RuntimeError("Перезагрузка релея не подтверждена.")
@@ -47,6 +54,24 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.store = Store(self.settings.db_path)
         self.addCleanup(lambda: self.store.close())
         self.service = Service(self.settings, self.store, self.relay)
+
+    async def test_revoked_key_stops_relay_of_room_stuck_in_deletion(self):
+        room = await self.service.create_room("Удаление", "jitsi", "https://meet.example/x")
+        key = await self.service.create_key("Клиент", [room.id])
+        with self.assertRaises(RuntimeError):
+            await self.service.delete_room(room.id)
+        await self.service.revoke_key(key.id)
+        await self.service.reconcile_pending()
+        self.assertIn(room.id, self.relay.stopped)
+
+    async def test_replace_key_rooms_covers_room_stuck_in_deletion(self):
+        room = await self.service.create_room("Удаление", "jitsi", "https://meet.example/x")
+        key = await self.service.create_key("Клиент", [room.id])
+        with self.assertRaises(RuntimeError):
+            await self.service.delete_room(room.id)
+        changed = self.store.replace_key_rooms(key.id, set())
+        self.assertEqual({room.id}, changed)
+        self.assertTrue(self.store.pending_operations(room.id))
 
     async def test_partial_revoke_survives_bot_restart(self):
         first = await self.service.create_room("Первая", "jitsi", "https://meet.example/one")

@@ -1,7 +1,10 @@
 import argparse
 import asyncio
 import logging
+import os
 import re
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from .models import Settings
@@ -13,8 +16,20 @@ from .store import Store
 def bind_owner(config_path: Path):
     def save(owner_id: int) -> None:
         text = config_path.read_text(encoding="utf-8")
-        updated = re.sub(r"(?m)^owner_id = 0$", f"owner_id = {owner_id}", text)
-        config_path.write_text(updated, encoding="utf-8")
+        updated, count = re.subn(r"(?m)^owner_id\s*=\s*0\b.*$", f"owner_id = {owner_id}", text)
+        if count != 1:
+            raise RuntimeError("Не удалось записать владельца: в конфиге нет одиночной строки owner_id = 0.")
+        handle, temporary = tempfile.mkstemp(dir=str(config_path.parent), prefix=".config-")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(updated)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, config_path)
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(temporary)
 
     return save
 

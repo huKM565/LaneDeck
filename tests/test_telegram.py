@@ -207,6 +207,7 @@ def test_room_wizard_uses_configured_jitsi_instance_and_default_name():
             settings=SimpleNamespace(jitsi=instances),
             create_room=create_room,
             room_traffic=lambda room_id: traffic,
+            list_rooms=lambda: [],
         )
     )
 
@@ -214,11 +215,57 @@ def test_room_wizard_uses_configured_jitsi_instance_and_default_name():
         await chat.message("/room_add")
         await chat.click("Имя по умолчанию")
         await chat.click("Mamba")
+        await chat.message("2")
         await chat.click("Следующая")
         await chat.click("meet11.example")
-        assert created == [("", "jitsi", "https://meet11.example")]
+        assert created == [("", "jitsi", "https://meet11.example")] * 2
 
     asyncio.run(scenario())
+
+
+def test_room_batch_creates_named_rooms_for_salutejazz():
+    created = []
+    counter = iter(range(1, 100))
+
+    async def create_room(name, platform, reference):
+        created.append((name, platform, reference))
+        return room(next(counter), platform=platform, reference="ref")
+
+    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=lambda: []))
+
+    async def scenario():
+        await chat.message("/room_add")
+        await chat.message("Пачка")
+        await chat.click("SaluteJazz")
+        await chat.message("abc")
+        await chat.message("25")
+        await chat.message("3")
+        assert created == [("Пачка-1", "salutejazz", None), ("Пачка-2", "salutejazz", None), ("Пачка-3", "salutejazz", None)]
+
+    asyncio.run(scenario())
+
+
+def test_stale_callback_gets_alert_instead_of_spinner():
+    from aiogram.methods import AnswerCallbackQuery
+
+    chat = OwnerChat(SimpleNamespace(list_rooms=lambda: []))
+
+    async def scenario():
+        await chat.callback("ld:unknown-button")
+        await chat.callback("ld:x")
+        alerts = [method for method in chat.session.requests if isinstance(method, AnswerCallbackQuery)]
+        assert len(alerts) >= 2
+
+    asyncio.run(scenario())
+
+
+def test_button_labels_are_capped_by_utf8_bytes():
+    from lanedeck.telegram import clamp_bytes
+
+    value = clamp_bytes("Комната " + "Й" * 80, 64)
+    assert len(value.encode("utf-8")) <= 64
+    assert value.endswith("…")
+    assert clamp_bytes("short", 64) == "short"
 
 
 def test_room_stop_requires_confirmation_and_cannot_be_replayed():
@@ -256,6 +303,20 @@ def test_room_stop_requires_confirmation_and_cannot_be_replayed():
         assert changes == [(9, False)]
 
     asyncio.run(scenario())
+
+
+def test_bind_owner_writes_config_atomically(tmp_path):
+    from lanedeck.__main__ import bind_owner
+
+    config = tmp_path / "config.toml"
+    config.write_text('owner_id = 0\n', encoding="utf-8")
+    config.chmod(0o644)
+    bind_owner(config)(777)
+    assert "owner_id = 777" in config.read_text(encoding="utf-8")
+    assert config.stat().st_mode & 0o077 == 0
+    config.write_text('owner_id = 777\n', encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        bind_owner(config)(778)
 
 
 def test_first_message_binds_owner_once(tmp_path):

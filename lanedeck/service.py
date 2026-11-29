@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 from .models import AccessKey, Room, Settings, Traffic
-from .relay import StatsPortConflict
+from .relay import RelayError, StatsPortConflict
 from .store import Store
 from .subscriptions import PROVIDERS, render
 
@@ -108,6 +108,13 @@ class Service:
             room = self.store.room(room_id, include_deleted=True)
             job = self.store.room_job(room_id)
             pending = self.store.pending_operations(room_id)
+            if pending and room.deleted:
+                try:
+                    await self.relay.stop_room(room)
+                except RelayError:
+                    pass
+                self.store.settle(room_id, pending)
+                pending = []
             if not job and not pending:
                 return
             try:
@@ -120,7 +127,7 @@ class Service:
                     self.store.complete_room_job(room_id, version)
                     self.store.set_link(room_id, "connecting" if room.running else "down")
                     room = self.store.room(room_id, include_deleted=True)
-                if pending and not room.deleted:
+                if pending:
                     await self.relay.apply_ring(room, ring)
                 self.store.settle(room_id, pending)
                 if pending:

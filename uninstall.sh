@@ -12,7 +12,7 @@ usage() {
     cat <<'EOF'
 Полное удаление Lanedeck (запустить от root):
 
-  curl -fsSL https://github.com/huKM565/lanedeck/releases/latest/download/uninstall.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/uninstall.sh | bash
 
   --yes               не спрашивать подтверждение
   --purge-olcrtc      удалить также /etc/olcrtc/bondmux.yaml, xray.json и каталог /etc/olcrtc, если он опустеет
@@ -39,6 +39,12 @@ done
 
 if [ -z "$root" ] && [ "$(id -u)" != 0 ]; then
     die "Запустите от root."
+fi
+
+if command -v flock >/dev/null; then
+    install -d -m 0700 "$root/run/lanedeck" 2>/dev/null || true
+    exec 9> "$root/run/lanedeck/install.lock"
+    flock -n 9 || die "Идёт установка или удаление Lanedeck — дождитесь её завершения."
 fi
 
 unit_dir="$root/etc/systemd/system"

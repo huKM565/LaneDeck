@@ -204,7 +204,11 @@ class Store:
     def replace_key_rooms(self, key_id: int, room_ids: set[int]) -> set[int]:
         if self.key(key_id).revoked_at is not None:
             raise ValueError("Ключ уже отозван.")
-        previous = {room.id for room in self.key_rooms(key_id)}
+        previous = {row[0] for row in self.db.execute(
+            """SELECT id FROM rooms JOIN key_rooms ON rooms.id = key_rooms.room_id
+            WHERE key_rooms.key_id = ? AND (deleted = 0 OR id IN (SELECT room_id FROM room_jobs))""",
+            (key_id,),
+        )}
         changed = previous ^ room_ids
         if changed:
             with self.db:
