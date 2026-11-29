@@ -23,6 +23,15 @@ cd lanedeck
 sudo ./install.sh --olcrtc-bin /root/olcrtc --xray-bin /root/xray
 ```
 
+Можно одной командой с рабочей машины — `deploy/remote-install.sh` сам упакует проект, зальёт на сервер, скачает официальный Xray с проверкой SHA-256 и запустит установку:
+
+```sh
+LANEDECK_BOT_TOKEN=... LANEDECK_OWNER_ID=... LANEDECK_SSH_PASSWORD=... \
+  ./deploy/remote-install.sh --olcrtc-bin /tmp/olcrtc-linux-amd64 root@<vds>
+```
+
+`--arch arm64`, `--no-bonding` и `--upgrade` работают и у установщика, и у удалённого скрипта. При `--xray-url`/`--olcrtc-url` подходит и официальный zip-архив релиза.
+
 Установщик спросит токен и ID владельца. Неинтерактивный вариант — те же флаги плюс `--token` и `--owner`; инстансы Jitsi задаются `--jitsi` (флаг можно повторять), по умолчанию `https://meet.mamba.group`.
 
 Без бондинга (в файлах только отдельные серверы):

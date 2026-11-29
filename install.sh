@@ -28,13 +28,13 @@ usage() {
   sudo ./install.sh --upgrade
 
   --olcrtc-bin PATH      Готовый исполняемый Linux-бинарник olcRTC
-  --olcrtc-url HTTPS     Прямая HTTPS-ссылка на бинарник olcRTC
+  --olcrtc-url HTTPS     Прямая HTTPS-ссылка на бинарник или zip-архив olcRTC
   --olcrtc-sha256 HEX    SHA-256 загружаемого или локального бинарника
   --xray-bin PATH        Готовый исполняемый Linux-бинарник Xray
-  --xray-url HTTPS       Прямая HTTPS-ссылка на бинарник Xray
+  --xray-url HTTPS       Прямая HTTPS-ссылка на бинарник или zip-архив Xray
   --xray-sha256 HEX      SHA-256 загружаемого или локального бинарника
-  --token TOKEN         Токен Telegram-бота (по умолчанию скрытый ввод)
-  --owner ID            Числовой Telegram ID владельца
+  --token TOKEN         Токен Telegram-бота (скрытый ввод или LANEDECK_INSTALL_TOKEN)
+  --owner ID            Числовой Telegram ID владельца (или LANEDECK_INSTALL_OWNER)
   --jitsi HTTPS         Инстанс Jitsi (флаг можно повторить)
   --bond-uuid UUID      Сохранить UUID уже настроенного бондинга
   --no-bonding          Установить без BondMux и Xray
@@ -83,6 +83,9 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+
+[ -n "$token" ] || token=${LANEDECK_INSTALL_TOKEN:-}
+[ -n "$owner" ] || owner=${LANEDECK_INSTALL_OWNER:-}
 
 check_artifact_options() {
     name=$1
@@ -258,6 +261,15 @@ prepare_artifact() {
     if [ -n "$checksum" ]; then
         expected=$(printf '%s' "$checksum" | tr 'A-F' 'a-f')
         printf '%s  %s\n' "$expected" "$artifact" | sha256sum --check --status || die "SHA-256 файла $name не совпадает."
+    fi
+    if [ -n "$url" ] && [ "$(head -c 2 "$artifact" 2>/dev/null)" = "PK" ]; then
+        command -v unzip >/dev/null || apt_install unzip || die "Не удалось установить unzip."
+        archive_dir="$stage/$name-archive"
+        mkdir -p -- "$archive_dir"
+        unzip -q -- "$artifact" -d "$archive_dir" || die "Не удалось распаковать архив $name."
+        unpacked=$(find "$archive_dir" -type f -name "$name" -print -quit)
+        [ -n "$unpacked" ] || die "В архиве $name нет файла $name."
+        mv -f -- "$unpacked" "$artifact"
     fi
     setup_config elf "$artifact" "$arch"
     chmod 0755 "$artifact"

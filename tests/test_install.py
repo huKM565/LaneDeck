@@ -202,3 +202,27 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(config["bond_uuid"], bond_uuid)
         xray = json.loads((self.root / "etc/olcrtc/xray.json").read_text())["inbounds"][0]
         self.assertEqual(xray["settings"]["clients"][0]["id"], bond_uuid)
+
+    @unittest.skipUnless(shutil.which("unzip"), "unzip")
+    def test_download_unpacks_zip_archives_into_binaries(self):
+        import zipfile
+
+        archive = self.directory / "artifacts.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.write(self.engine, "olcrtc")
+            bundle.write(self.engine, "xray")
+        self.environment["INSTALL_ENGINE"] = str(archive)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        self.install(
+            "--token", TOKEN, "--owner", "12345",
+            "--olcrtc-url", "https://example.com/olcrtc.zip", "--olcrtc-sha256", digest,
+            "--xray-url", "https://example.com/xray.zip", "--xray-sha256", digest,
+        )
+        for name in ("olcrtc", "xray"):
+            self.assertEqual((self.root / "usr/local/bin" / name).read_bytes(), self.engine.read_bytes())
+
+    def test_credentials_may_come_from_environment(self):
+        self.environment["LANEDECK_INSTALL_TOKEN"] = TOKEN
+        self.environment["LANEDECK_INSTALL_OWNER"] = "12345"
+        self.install("--olcrtc-bin", str(self.engine), "--no-bonding")
+        self.assertEqual(tomllib.loads(self.config.read_text())["owner_id"], 12345)
