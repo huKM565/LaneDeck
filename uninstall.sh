@@ -53,7 +53,11 @@ run_dir="$root/run/lanedeck"
 engine_dir="$root/usr/local/bin"
 
 units=()
+[ -f "$unit_dir/lanedeck-cert-renew.timer" ] && units+=(lanedeck-cert-renew.timer)
+[ -f "$unit_dir/lanedeck-cert-renew.service" ] && units+=(lanedeck-cert-renew.service)
 [ -f "$unit_dir/lanedeck.service" ] && units+=(lanedeck.service)
+[ -f "$unit_dir/lanedeck-vless.service" ] && units+=(lanedeck-vless.service)
+[ -f "$unit_dir/lanedeck-hysteria2.service" ] && units+=(lanedeck-hysteria2.service)
 [ -f "$unit_dir/olcrtc-bondmux.service" ] && units+=(olcrtc-bondmux.service)
 [ -f "$unit_dir/olcrtc-xray.service" ] && units+=(olcrtc-xray.service)
 for path in "$unit_dir"/olcrtc-room-*.service; do
@@ -121,6 +125,14 @@ for unit in "${units[@]}"; do
     rm -f -- "$unit_dir/$unit"
 done
 timeout --kill-after=2s 10s systemctl daemon-reload || die "Не удалось обновить состояние systemd. Настройки оставлены на месте."
+
+if [ -z "$root" ] && [ -f "$app_home/app/lanedeck/provision.py" ]; then
+    printf 'Удаляю правила firewall, добавленные LaneDeck...\n'
+    cleanup_python="$app_home/venv/bin/python"
+    [ -x "$cleanup_python" ] || cleanup_python=python3
+    (cd "$app_home/app" && timeout --kill-after=2s 60s "$cleanup_python" -m lanedeck.provision --cleanup-firewall) \
+        || die "Не удалось удалить правила LaneDeck. Файлы оставлены для повторной попытки."
+fi
 
 printf 'Удаляю файлы и настройки Lanedeck...\n'
 rm -rf -- "$app_home" "$config_dir" "$state_dir" "$olcrtc_dir/rooms" "$run_dir"

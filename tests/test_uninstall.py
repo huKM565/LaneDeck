@@ -59,7 +59,7 @@ class UninstallTest(unittest.TestCase):
     def run_uninstall(self, *args, timeout=20):
         result = subprocess.run(
             ["bash", str(PROJECT / "uninstall.sh"), *args],
-            env=self.environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+            env=self.environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
@@ -101,6 +101,21 @@ class UninstallTest(unittest.TestCase):
         self.assertIn("не установлен", result.stdout)
         self.assertFalse(self.commands.exists())
 
+    def test_public_services_and_certificate_timer_are_removed(self):
+        self.installed()
+        names = ("lanedeck-vless.service", "lanedeck-hysteria2.service",
+                 "lanedeck-cert-renew.timer", "lanedeck-cert-renew.service")
+        for name in names:
+            (self.units / name).write_text("[Service]\nExecStart=/opt/lanedeck/engines/xray\n")
+        (self.units / "foreign-cert-renew.service").write_text("[Service]\nExecStart=/usr/bin/certbot renew\n")
+        (self.root / "etc/foreign-cert").mkdir()
+        (self.root / "etc/foreign-cert/key").write_text("foreign")
+        self.run_uninstall("--yes")
+        for name in names:
+            self.assertFalse((self.units / name).exists())
+        self.assertTrue((self.units / "foreign-cert-renew.service").exists())
+        self.assertTrue((self.root / "etc/foreign-cert/key").exists())
+
     def test_stuck_service_is_stopped_with_a_deadline_and_progress(self):
         self.installed()
         released = self.directory / "released"
@@ -131,7 +146,7 @@ class UninstallTest(unittest.TestCase):
         )
         result = subprocess.run(
             ["bash", str(PROJECT / "uninstall.sh"), "--yes"], env=self.environment,
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=False,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("не удалось остановить", result.stderr.lower())

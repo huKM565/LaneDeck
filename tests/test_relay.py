@@ -10,7 +10,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-
 MASTER = "01" * 32
 GUEST = "02" * 32
 MASTER_REVISION = "fa1c5e7c03b494983c5f6c1d2f1eb88609432e9f935fb7ae351d677ab03e27b8"

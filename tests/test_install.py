@@ -11,7 +11,6 @@ import tomllib
 import unittest
 from pathlib import Path
 
-
 PROJECT = Path(__file__).resolve().parents[1]
 TOKEN = "123456789:example_token"
 
@@ -116,6 +115,7 @@ class InstallerTest(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=20,
+            check=False,
         )
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         self.assertNotIn(TOKEN, result.stdout + result.stderr)

@@ -34,7 +34,7 @@ Xray сверяется с официальными SHA-256), при устан�
   --owner ID             Telegram ID владельца (Enter — первым написавшим боту)
   --jitsi HTTPS          инстанс Jitsi (можно повторить несколько раз)
   --bond-uuid UUID       сохранить UUID уже настроенного бондинга
-  --no-bonding           установить без BondMux и Xray
+  --no-bonding           без объединения комнат (BondMux и внутренний Xray)
   --upgrade              обновить бота, сохранив конфиг и БД
 EOF
 }

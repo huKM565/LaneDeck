@@ -3,9 +3,9 @@ import secrets
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
-from .models import AccessKey, Room, Traffic
-
+from .models import AccessKey, DirectAccess, Room, Traffic
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -47,6 +47,26 @@ CREATE TABLE IF NOT EXISTS traffic_daily (
     up INTEGER NOT NULL, down INTEGER NOT NULL, PRIMARY KEY (room_id, tag, day)
 );
 CREATE INDEX IF NOT EXISTS traffic_by_key ON traffic_daily(tag, room_id, day);
+CREATE TABLE IF NOT EXISTS direct_access (
+    key_id INTEGER NOT NULL REFERENCES access_keys(id), protocol TEXT NOT NULL,
+    credential TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1,
+    changed_revision INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (key_id, protocol), CHECK (protocol IN ('vless', 'hysteria2'))
+);
+CREATE TABLE IF NOT EXISTS direct_state (
+    protocol TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
+    applied INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS direct_seen (
+    protocol TEXT NOT NULL, key_id INTEGER NOT NULL REFERENCES access_keys(id),
+    instance TEXT NOT NULL, up INTEGER NOT NULL, down INTEGER NOT NULL,
+    PRIMARY KEY (protocol, key_id)
+);
+CREATE TABLE IF NOT EXISTS direct_daily (
+    protocol TEXT NOT NULL, key_id INTEGER NOT NULL REFERENCES access_keys(id),
+    day TEXT NOT NULL, up INTEGER NOT NULL, down INTEGER NOT NULL,
+    PRIMARY KEY (protocol, key_id, day)
+);
 """
 
 
@@ -70,6 +90,12 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(direct_access)")}
+        if "changed_revision" not in columns:
+            with self.db:
+                self.db.execute("ALTER TABLE direct_access ADD COLUMN changed_revision INTEGER NOT NULL DEFAULT 0")
+                self.db.execute("""UPDATE direct_access SET changed_revision = COALESCE(
+                                (SELECT revision FROM direct_state WHERE direct_state.protocol = direct_access.protocol), 0)""")
         with self.db:
             self.db.execute(
                 "INSERT OR IGNORE INTO meta VALUES ('master_secret', ?)", (secrets.token_hex(32),),
@@ -187,7 +213,8 @@ class Store:
             ((cursor.lastrowid, ident) for ident in sorted(room_ids)),
         )
 
-    def create_key(self, name: str, room_ids: set[int]) -> AccessKey:
+    def create_key(self, name: str, room_ids: set[int], protocols: set[str] | None = None) -> AccessKey:
+        self._validate_protocols(protocols or set())
         try:
             with self.db:
                 cursor = self.db.execute(
@@ -197,6 +224,7 @@ class Store:
                 key_id = cursor.lastrowid
                 self._set_membership(key_id, room_ids)
                 self._queue_key(key_id, "create", room_ids)
+                self._replace_direct(key_id, protocols or set())
         except sqlite3.IntegrityError as exc:
             raise ValueError("Ключ с таким именем уже существует.") from exc
         return self.key(key_id)
@@ -227,6 +255,132 @@ class Store:
         with self.db:
             self.db.execute("UPDATE access_keys SET revoked_at = ? WHERE id = ?", (utc_now(), key_id))
             self._queue_key(key_id, "revoke", rooms)
+            for item in self.direct_access(key_id):
+                revision = self._queue_direct(item.protocol)
+                self.db.execute("UPDATE direct_access SET changed_revision = ? WHERE key_id = ? AND protocol = ?",
+                                (revision, key_id, item.protocol))
+
+    @staticmethod
+    def _validate_protocols(protocols: set[str]) -> None:
+        if protocols - {"vless", "hysteria2"}:
+            raise ValueError("Выберите VLESS или Hysteria2.")
+
+    def setting(self, name: str, default: str = "") -> str:
+        row = self.db.execute("SELECT value FROM meta WHERE name = ?", (name,)).fetchone()
+        return row[0] if row else default
+
+    def set_setting(self, name: str, value: str) -> None:
+        with self.db:
+            self.db.execute("INSERT INTO meta VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                            (name, value))
+
+    def direct_access(self, key_id: int) -> list[DirectAccess]:
+        self.key(key_id)
+        return [DirectAccess(row["key_id"], row["protocol"], row["credential"], bool(row["enabled"]))
+                for row in self.db.execute("SELECT * FROM direct_access WHERE key_id = ? AND enabled = 1 ORDER BY protocol DESC",
+                                           (key_id,))]
+
+    def protocol_users(self, protocol: str) -> list[DirectAccess]:
+        return [DirectAccess(row["key_id"], row["protocol"], row["credential"])
+                for row in self.db.execute(
+                    """SELECT d.* FROM direct_access d JOIN access_keys k ON d.key_id = k.id
+                    WHERE d.protocol = ? AND d.enabled = 1 AND k.revoked_at IS NULL ORDER BY d.key_id""", (protocol,))]
+
+    def _queue_direct(self, protocol: str) -> int:
+        self.db.execute("""INSERT INTO direct_state (protocol, revision) VALUES (?, 1)
+                        ON CONFLICT(protocol) DO UPDATE SET revision = revision + 1, last_error = ''""", (protocol,))
+        return self.db.execute("SELECT revision FROM direct_state WHERE protocol = ?", (protocol,)).fetchone()[0]
+
+    def _replace_direct(self, key_id: int, protocols: set[str]) -> None:
+        current = {item.protocol for item in self.direct_access(key_id)}
+        for protocol in current ^ protocols:
+            if protocol in protocols:
+                credential = str(uuid4()) if protocol == "vless" else secrets.token_urlsafe(32)
+                self.db.execute("""INSERT INTO direct_access (key_id, protocol, credential, enabled) VALUES (?, ?, ?, 1)
+                                ON CONFLICT(key_id, protocol) DO UPDATE SET enabled = 1""",
+                                (key_id, protocol, credential))
+            else:
+                self.db.execute("UPDATE direct_access SET enabled = 0 WHERE key_id = ? AND protocol = ?", (key_id, protocol))
+            revision = self._queue_direct(protocol)
+            self.db.execute("UPDATE direct_access SET changed_revision = ? WHERE key_id = ? AND protocol = ?",
+                            (revision, key_id, protocol))
+
+    def replace_direct(self, key_id: int, protocols: set[str]) -> None:
+        self._validate_protocols(protocols)
+        if self.key(key_id).revoked_at is not None:
+            raise ValueError("Ключ уже отозван.")
+        with self.db:
+            self._replace_direct(key_id, protocols)
+
+    def replace_key_access(self, key_id: int, room_ids: set[int], protocols: set[str]) -> None:
+        self._validate_protocols(protocols)
+        if self.key(key_id).revoked_at is not None:
+            raise ValueError("Ключ уже отозван.")
+        previous = {row[0] for row in self.db.execute(
+            """SELECT id FROM rooms JOIN key_rooms ON rooms.id = key_rooms.room_id
+            WHERE key_rooms.key_id = ? AND (deleted = 0 OR id IN (SELECT room_id FROM room_jobs))""", (key_id,))}
+        # One transaction: a crash cannot save new rooms without the direct access change.
+        with self.db:
+            if previous != room_ids:
+                self._set_membership(key_id, room_ids)
+                self._queue_key(key_id, "replace", previous ^ room_ids)
+            self._replace_direct(key_id, protocols)
+
+    def direct_jobs(self) -> list[dict]:
+        return [dict(row) for row in self.db.execute("SELECT * FROM direct_state WHERE revision != applied ORDER BY protocol DESC")]
+
+    def direct_states(self) -> list[dict]:
+        return [dict(row) for row in self.db.execute("SELECT * FROM direct_state ORDER BY protocol")]
+
+    def direct_pending(self, key_id: int) -> list[dict]:
+        return [dict(row) for row in self.db.execute(
+            """SELECT s.* FROM direct_state s JOIN direct_access d ON s.protocol = d.protocol
+            JOIN access_keys k ON k.id = d.key_id WHERE d.key_id = ? AND s.revision != s.applied
+            AND ((d.enabled = 1 AND k.revoked_at IS NULL) OR d.changed_revision > s.applied)
+            ORDER BY s.protocol""", (key_id,))]
+
+    def settle_direct(self, protocol: str, revision: int, error: str = "") -> None:
+        with self.db:
+            if error:
+                self.db.execute("UPDATE direct_state SET last_error = ? WHERE protocol = ? AND revision = ?",
+                                (error, protocol, revision))
+            else:
+                self.db.execute("UPDATE direct_state SET applied = ?, last_error = '' WHERE protocol = ? AND revision = ?",
+                                (revision, protocol, revision))
+
+    def retry_direct(self, protocol: str) -> None:
+        with self.db:
+            self._queue_direct(protocol)
+
+    def record_direct_stats(self, protocol: str, instance: str, counters: dict[int, tuple[int, int]]) -> None:
+        if not instance:
+            return
+        day = utc_now()[:10]
+        with self.db:
+            for key_id, (up, down) in counters.items():
+                if any(type(n) is not int or not 0 <= n < 2**63 for n in (up, down)):
+                    continue
+                previous = self.db.execute("SELECT * FROM direct_seen WHERE protocol = ? AND key_id = ?",
+                                           (protocol, key_id)).fetchone()
+                old_up, old_down = (previous["up"], previous["down"]) if previous and previous["instance"] == instance else (0, 0)
+                up, down = max(up, old_up), max(down, old_down)
+                self.db.execute("""INSERT INTO direct_seen VALUES (?, ?, ?, ?, ?) ON CONFLICT(protocol, key_id)
+                                DO UPDATE SET instance = excluded.instance, up = excluded.up, down = excluded.down""",
+                                (protocol, key_id, instance, up, down))
+                self.db.execute("""INSERT INTO direct_daily VALUES (?, ?, ?, ?, ?) ON CONFLICT(protocol, key_id, day)
+                                DO UPDATE SET up = up + excluded.up, down = down + excluded.down""",
+                                (protocol, key_id, day, up - old_up, down - old_down))
+
+    def direct_traffic(self, key_id: int | None = None) -> Traffic:
+        day = utc_now()[:10]
+        query = """SELECT COALESCE(SUM(up), 0), COALESCE(SUM(down), 0),
+                COALESCE(SUM(CASE WHEN day = ? THEN up END), 0),
+                COALESCE(SUM(CASE WHEN day = ? THEN down END), 0) FROM direct_daily"""
+        args: tuple = (day, day)
+        if key_id is not None:
+            query += " WHERE key_id = ?"
+            args += (key_id,)
+        return Traffic(*self.db.execute(query, args).fetchone())
 
     def pending_rooms(self, key_id: int | None = None) -> list[Room]:
         if key_id is None:

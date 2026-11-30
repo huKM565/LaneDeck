@@ -15,7 +15,6 @@ from urllib.parse import urlsplit
 
 from .models import Room, Settings, key_tag
 
-
 LOOPBACK = "127.0.0.1"
 DNS = "1.1.1.1:53"
 HTTP_TIMEOUT = 3

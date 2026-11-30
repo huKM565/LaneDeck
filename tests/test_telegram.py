@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +10,6 @@ from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import EditMessageText, SendDocument, SendMessage
 from aiogram.types import Chat, Document, Message, Update
-
 
 OWNER = 42
 
@@ -32,7 +31,7 @@ class RecordingSession(BaseSession):
         if isinstance(method, SendDocument):
             message = Message(
                 message_id=len(self.requests) + 1000,
-                date=datetime.now(timezone.utc),
+                date=datetime.now(UTC),
                 chat=Chat(id=method.chat_id, type="private"),
                 document=Document(file_id="file", file_unique_id="file"),
                 caption=method.caption,
@@ -44,7 +43,7 @@ class RecordingSession(BaseSession):
             message_id = getattr(method, "message_id", None) or len(self.requests) + 1000
             message = Message(
                 message_id=message_id,
-                date=datetime.now(timezone.utc),
+                date=datetime.now(UTC),
                 chat=Chat(id=method.chat_id, type="private"),
                 text=method.text,
                 reply_markup=method.reply_markup,
@@ -60,7 +59,12 @@ class OwnerChat:
 
         for name in ("list_rooms", "list_keys"):
             if not hasattr(service, name):
-                setattr(service, name, lambda: [])
+                setattr(service, name, list)
+        for name in ("key_protocols", "key_direct_pending"):
+            if not hasattr(service, name):
+                setattr(service, name, lambda key_id: [])
+        if not hasattr(service, "direct_settings"):
+            service.direct_settings = lambda: {"host": "8.8.8.8", "acme_accepted": True}
         if not hasattr(service, "settings"):
             service.settings = SimpleNamespace(bonding=False)
         if not hasattr(service.settings, "bonding"):
@@ -101,7 +105,7 @@ class OwnerChat:
         if message is None:
             message = Message(
                 message_id=105,
-                date=datetime.now(timezone.utc),
+                date=datetime.now(UTC),
                 chat=Chat(id=chat_id, type=chat_type),
             )
         await self.feed(
@@ -230,7 +234,7 @@ def test_room_wizard_uses_configured_jitsi_instance_and_default_name():
             settings=SimpleNamespace(jitsi=instances),
             create_room=create_room,
             room_traffic=lambda room_id: traffic,
-            list_rooms=lambda: [],
+            list_rooms=list,
         )
     )
 
@@ -256,7 +260,7 @@ def test_room_batch_creates_named_rooms_for_jitsi():
         return room(next(counter), platform=platform, reference="ref")
 
     chat = OwnerChat(SimpleNamespace(
-        create_room=create_room, list_rooms=lambda: [],
+        create_room=create_room, list_rooms=list,
         settings=SimpleNamespace(bonding=False, jitsi=["https://meet99.example"]),
     ))
 
@@ -284,7 +288,7 @@ def test_vkcalls_batch_takes_all_links_in_one_message():
         created.append((name, platform, reference))
         return room(next(counter), platform=platform, reference=reference)
 
-    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=lambda: []))
+    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=list))
 
     async def scenario():
         await chat.open("Комнаты")
@@ -307,7 +311,7 @@ def test_vkcalls_batch_rejects_wrong_link_count_and_stays_in_wizard():
         created.append((name, platform, reference))
         return room(len(created) + 1, platform=platform, reference=reference)
 
-    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=lambda: []))
+    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=list))
 
     async def scenario():
         await chat.open("Комнаты")
@@ -332,7 +336,7 @@ def test_salutejazz_asks_for_existing_meeting_code_and_password():
         created.append((name, platform, reference))
         return room(1, platform=platform, reference=reference)
 
-    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=lambda: []))
+    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=list))
 
     async def scenario():
         await chat.open("Комнаты")
@@ -348,7 +352,7 @@ def test_salutejazz_asks_for_existing_meeting_code_and_password():
 def test_stale_callback_gets_alert_instead_of_spinner():
     from aiogram.methods import AnswerCallbackQuery
 
-    chat = OwnerChat(SimpleNamespace(list_rooms=lambda: []))
+    chat = OwnerChat(SimpleNamespace(list_rooms=list))
 
     async def scenario():
         await chat.callback("ld:unknown-button")
@@ -421,7 +425,7 @@ def test_bind_owner_writes_config_atomically(tmp_path):
 
 def test_first_message_binds_owner_once(tmp_path):
     saved = []
-    service = SimpleNamespace(list_rooms=lambda: [], list_keys=lambda: [], settings=SimpleNamespace(bonding=False))
+    service = SimpleNamespace(list_rooms=list, list_keys=list, settings=SimpleNamespace(bonding=False))
     chat = OwnerChat(service, owner=0, on_bind=saved.append)
 
     asyncio.run(chat.message("привет", actor=777, chat_id=777))
@@ -543,6 +547,7 @@ def test_room_names_are_escaped_in_formatted_cards():
 
 def test_telegram_command_menu_only_has_start_help_and_cancel():
     from aiogram.methods import SetMyCommands
+
     from lanedeck.telegram import configure_menu
 
     chat = OwnerChat(SimpleNamespace())
@@ -627,3 +632,58 @@ def test_old_cancel_button_does_not_cancel_a_new_wizard():
         assert chat.button('SaluteJazz', message)
 
     asyncio.run(scenario())
+
+
+def test_direct_only_key_can_be_created_without_rooms(tmp_path):
+    from lanedeck.models import Settings
+    from lanedeck.service import Service
+    from lanedeck.store import Store
+    store = Store(tmp_path / "bot.db")
+    service = Service(Settings("token", OWNER, bonding=False), store, None)
+    service.configure_direct("8.8.8.8", acme_accepted=True)
+    chat = OwnerChat(service)
+    async def scenario():
+        await chat.open("Ключи")
+        await chat.click("Создать ключ")
+        await chat.message("Телефон")
+        await chat.click("VLESS")
+        await chat.click("Hysteria2")
+        await chat.click("Сохранить")
+        keys = service.list_keys()
+        assert len(keys) == 1
+        assert set(service.key_protocols(keys[0].id)) == {"vless", "hysteria2"}
+        message = list(chat.session.messages.values())[-1]
+        assert "Применяется" in message.text or "применяется" in message.text
+        assert not any(isinstance(item, SendDocument) for item in chat.session.requests)
+    try:
+        asyncio.run(scenario())
+    finally:
+        store.close()
+
+
+def test_hysteria_key_creation_collects_host_and_explicit_acme_acceptance(tmp_path):
+    from lanedeck.models import Settings
+    from lanedeck.service import Service
+    from lanedeck.store import Store
+    store = Store(tmp_path / "bot.db")
+    service = Service(Settings("token", OWNER, bonding=False), store, None)
+    chat = OwnerChat(service)
+    async def scenario():
+        await chat.open("Ключи")
+        await chat.click("Создать ключ")
+        await chat.message("Телефон")
+        await chat.click("Hysteria2")
+        await chat.click("Сохранить")
+        assert service.list_keys() == []
+        await chat.message("192.168.1.1")
+        assert service.direct_settings()["host"] == ""
+        await chat.message("8.8.8.8")
+        assert not service.direct_settings()["acme_accepted"]
+        assert service.list_keys() == []
+        await chat.click("Разрешить выпуск")
+        assert service.direct_settings()["acme_accepted"]
+        assert len(service.list_keys()) == 1
+    try:
+        asyncio.run(scenario())
+    finally:
+        store.close()

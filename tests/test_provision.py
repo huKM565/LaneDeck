@@ -1,0 +1,113 @@
+import json
+import os
+import sys
+import zipfile
+from hashlib import sha256
+
+import pytest
+
+
+def test_downloaded_binary_is_never_installed_with_wrong_checksum(tmp_path):
+    from lanedeck.provision import install_archive
+    archive = tmp_path / "xray.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("xray", b"not a verified executable")
+    destination = tmp_path / "engines/xray"
+    with pytest.raises(ValueError):
+        install_archive(archive, "0" * 64, destination)
+    assert not destination.exists()
+
+
+def test_archive_extraction_does_not_write_other_files(tmp_path):
+    from lanedeck.provision import install_archive
+    archive = tmp_path / "xray.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("../../escape", b"bad")
+        bundle.writestr("xray", b"\x7fELF" + b"\0" * 80)
+    with pytest.raises(ValueError):
+        install_archive(archive, sha256(archive.read_bytes()).hexdigest(), tmp_path / "engine/xray")
+    assert not (tmp_path.parent / "escape").exists()
+
+
+def test_ip_certificate_request_uses_ip_identifier_and_no_insecure_option(tmp_path):
+    from lanedeck.provision import certificate_command
+    request = {"host": "8.8.8.8", "venv": str(tmp_path / "venv"), "acme_state": str(tmp_path / "acme")}
+    args = certificate_command(request)
+    assert args[args.index("--ip-address") + 1] == "8.8.8.8"
+    assert args[args.index("--preferred-profile") + 1] == "shortlived"
+    assert "--standalone" in args
+    assert "--no-verify-ssl" not in args
+
+
+def test_domain_certificate_request_uses_domain_identifier(tmp_path):
+    from lanedeck.provision import certificate_command
+    request = {"host": "panel.example.com", "venv": str(tmp_path / "venv"), "acme_state": str(tmp_path / "acme")}
+    args = certificate_command(request)
+    assert args[args.index("-d") + 1] == "panel.example.com"
+    assert "--ip-address" not in args
+
+
+def test_firewall_keeps_foreign_rule_and_removes_only_owned_rules(tmp_path, monkeypatch):
+    from lanedeck.provision import cleanup_firewall, firewall_rule
+    state = tmp_path / "rules.json"
+    state.write_text(json.dumps({"443/tcp": "Foreign web server"}))
+    fake = tmp_path / "ufw"
+    fake.write_text(f"#!{sys.executable}\n" + '''import json, os, shlex, sys
+from pathlib import Path
+path = Path(os.environ["TEST_UFW_STATE"])
+rules = json.loads(path.read_text())
+args = sys.argv[1:]
+if args == ["status"]:
+    print("Status: active")
+    for port, label in rules.items(): print(f"{port} ALLOW IN Anywhere # {label}")
+elif args == ["show", "added"]:
+    for port, label in rules.items(): print(shlex.join(["ufw", "allow", port, "comment", label]))
+elif args[0] == "allow":
+    rules[args[1]] = args[3]
+elif args[:3] == ["--force", "delete", "allow"]:
+    rules.pop(args[3], None)
+else:
+    sys.exit(1)
+path.write_text(json.dumps(rules))
+''')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("TEST_UFW_STATE", str(state))
+    firewall_rule(443, "tcp")
+    firewall_rule(8443, "udp")
+    assert json.loads(state.read_text()) == {"443/tcp": "Foreign web server", "8443/udp": "lanedeck-direct-8443-udp"}
+    cleanup_firewall()
+    assert json.loads(state.read_text()) == {"443/tcp": "Foreign web server"}
+
+
+def test_certificate_restart_failure_is_retried_even_when_certificate_bytes_no_longer_change(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from lanedeck import provision
+    root = tmp_path / "direct"
+    root.mkdir()
+    live = tmp_path / "acme/config/live/lanedeck"
+    live.mkdir(parents=True)
+    (live / "fullchain.pem").write_text("new certificate")
+    (live / "privkey.pem").write_text("private key")
+    source = root / "hysteria2.json"
+    source.write_text(json.dumps({"inbounds": [{"streamSettings": {"tlsSettings": {
+        "certificates": [{"certificate": ["old certificate"], "key": ["private key"]}]}}}]}))
+    meta = root / "hysteria2.meta.json"
+    meta.write_text('{"applied_certificate_sha256":"old"}')
+    fail_restart = [True]
+    def external(*args, **kwargs):
+        if args[:2] == ("openssl", "x509"):
+            return 0, "notAfter=Dec 10 00:00:00 2026 GMT"
+        if args[:2] == ("systemctl", "restart") and fail_restart[0]:
+            raise ValueError("restart failed")
+        return 0, ""
+    monkeypatch.setattr(provision, "run", external)
+    request = {"direct_dir": str(root), "acme_state": str(tmp_path / "acme"),
+               "venv": str(tmp_path / "venv"), "binary": "/unused/xray"}
+    with pytest.raises(ValueError):
+        provision.renew(request)
+    assert json.loads(meta.read_text())["applied_certificate_sha256"] == "old"
+    fail_restart[0] = False
+    provision.renew(request)
+    assert json.loads(meta.read_text())["applied_certificate_sha256"] == sha256(b"new certificate").hexdigest()
