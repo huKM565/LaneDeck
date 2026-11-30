@@ -93,19 +93,43 @@ if [ "$yes" = false ]; then
     esac
 fi
 
+stop_timeout=${LANEDECK_UNINSTALL_STOP_TIMEOUT:-15}
+[[ "$stop_timeout" =~ ^[1-9][0-9]*$ ]] || die "Время ожидания остановки должно быть положительным целым числом секунд."
+command -v timeout >/dev/null || die "Для ограничения ожидания служб нужна команда timeout (coreutils)."
+
+index=0
 for unit in "${units[@]}"; do
-    systemctl disable --now "$unit" >/dev/null 2>&1 || true
+    index=$((index + 1))
+    printf '[%s/%s] Останавливаю %s...\n' "$index" "${#units[@]}" "$unit"
+    if ! timeout --kill-after=2s "${stop_timeout}s" systemctl stop "$unit"; then
+        printf 'Служба %s не остановилась вовремя. Завершаю её принудительно...\n' "$unit"
+        timeout --kill-after=2s 5s systemctl kill --kill-who=all --signal=KILL "$unit" || true
+        if ! timeout --kill-after=2s 5s systemctl stop "$unit"; then
+            state=0
+            timeout --kill-after=2s 5s systemctl is-active --quiet "$unit" || state=$?
+            case "$state" in
+                3|4) ;;
+                *) die "Не удалось остановить $unit. Файлы и настройки оставлены на месте." ;;
+            esac
+        fi
+    fi
+done
+
+for unit in "${units[@]}"; do
+    printf 'Удаляю службу %s...\n' "$unit"
+    timeout --kill-after=2s 10s systemctl disable "$unit" || true
     rm -f -- "$unit_dir/$unit"
 done
-systemctl daemon-reload
+timeout --kill-after=2s 10s systemctl daemon-reload || die "Не удалось обновить состояние systemd. Настройки оставлены на месте."
 
+printf 'Удаляю файлы и настройки Lanedeck...\n'
 rm -rf -- "$app_home" "$config_dir" "$state_dir" "$olcrtc_dir/rooms" "$run_dir"
 
 for name in olcrtc xray; do
     binary="$engine_dir/$name"
     [ -e "$binary" ] || continue
     if grep -Rhs -- "$name" "$unit_dir" "$root/run/systemd/system" "$root/usr/lib/systemd/system" 2>/dev/null \
-        | grep -F "ExecStart" | grep -F "/$name" | grep -q .; then
+        | grep -F "ExecStart" | grep -F "/$name" | grep . >/dev/null; then
         printf 'Lanedeck: %s оставлен — на него ссылается другой юнит.\n' "$binary"
     else
         rm -f -- "$binary"
