@@ -73,6 +73,7 @@ def install_archive(archive: Path, expected: str, destination: Path) -> None:
             or machine is None or int.from_bytes(content[18:20], "little") != machine):
         raise ValueError("Архив содержит неподходящий ELF-бинарник Xray.")
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+    destination.parent.chmod(0o755)
     descriptor, name = tempfile.mkstemp(dir=destination.parent, prefix=".xray-")
     try:
         with os.fdopen(descriptor, "wb") as stream:
@@ -235,7 +236,8 @@ def reality_parameters(binary: Path, target: str) -> dict:
         raise ValueError("Сайт прикрытия REALITY недоступен. Проверьте reality_target в конфигурации.") from None
     _, output = run(str(binary), "x25519")
     fields = dict(line.split(": ", 1) for line in output.splitlines() if ": " in line)
-    private, public = fields.get("PrivateKey"), fields.get("Password") or fields.get("PublicKey")
+    private = fields.get("PrivateKey")
+    public = fields.get("Password (PublicKey)") or fields.get("Password") or fields.get("PublicKey")
     if not private or not public:
         raise ValueError("Xray не вернул ключи REALITY.")
     return {"target": target, "private_key": private, "public_key": public, "short_id": secrets.token_hex(8)}

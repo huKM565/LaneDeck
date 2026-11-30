@@ -7,6 +7,47 @@ from hashlib import sha256
 import pytest
 
 
+@pytest.mark.parametrize("public_label", ["Password (PublicKey)", "Password", "PublicKey"])
+def test_reality_accepts_xray_public_key_labels(tmp_path, monkeypatch, public_label):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from lanedeck import provision
+
+    secured = SimpleNamespace(selected_alpn_protocol=lambda: "h2")
+    context = SimpleNamespace(set_alpn_protocols=lambda protocols: None,
+                              wrap_socket=lambda *args, **kwargs: nullcontext(secured))
+    monkeypatch.setattr(provision.ssl, "create_default_context", lambda: context)
+    monkeypatch.setattr(provision.socket, "create_connection", lambda *args, **kwargs: nullcontext(None))
+    binary = tmp_path / "xray"
+    binary.write_text(f"#!{sys.executable}\nprint('PrivateKey: private-test-key')\n"
+                      f"print('{public_label}: public-test-key')\nprint('Hash32: hash-is-not-public-key')\n")
+    binary.chmod(0o755)
+    result = provision.reality_parameters(binary, "www.example.com")
+    assert result["private_key"] == "private-test-key"
+    assert result["public_key"] == "public-test-key"
+
+
+def test_reality_reads_keys_from_native_xray(monkeypatch):
+    from contextlib import nullcontext
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from lanedeck import provision
+
+    executable = os.environ.get("LANEDECK_XRAY_BIN")
+    if not executable:
+        pytest.skip("LANEDECK_XRAY_BIN is not set")
+    secured = SimpleNamespace(selected_alpn_protocol=lambda: "h2")
+    context = SimpleNamespace(set_alpn_protocols=lambda protocols: None,
+                              wrap_socket=lambda *args, **kwargs: nullcontext(secured))
+    monkeypatch.setattr(provision.ssl, "create_default_context", lambda: context)
+    monkeypatch.setattr(provision.socket, "create_connection", lambda *args, **kwargs: nullcontext(None))
+    result = provision.reality_parameters(Path(executable), "www.example.com")
+    _, derived = provision.run(executable, "x25519", "-i", result["private_key"])
+    assert f"Password (PublicKey): {result['public_key']}" in derived
+
+
 def test_downloaded_binary_is_never_installed_with_wrong_checksum(tmp_path):
     from lanedeck.provision import install_archive
     archive = tmp_path / "xray.zip"
@@ -16,6 +57,26 @@ def test_downloaded_binary_is_never_installed_with_wrong_checksum(tmp_path):
     with pytest.raises(ValueError):
         install_archive(archive, "0" * 64, destination)
     assert not destination.exists()
+
+
+def test_engine_installation_allows_service_user_to_execute_under_private_umask(tmp_path, monkeypatch):
+    from lanedeck import provision
+
+    monkeypatch.setattr(provision.platform, "machine", lambda: "x86_64")
+    content = bytearray(64)
+    content[:7] = b"\x7fELF\x02\x01\x01"
+    content[18:20] = (62).to_bytes(2, "little")
+    archive = tmp_path / "xray.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("xray", content)
+    binary = tmp_path / "engines/xray"
+    previous = os.umask(0o077)
+    try:
+        provision.install_archive(archive, sha256(archive.read_bytes()).hexdigest(), binary)
+    finally:
+        os.umask(previous)
+    assert binary.parent.stat().st_mode & 0o001, "olcrtc cannot traverse the engine directory"
+    assert binary.stat().st_mode & 0o005 == 0o005
 
 
 def test_archive_extraction_does_not_write_other_files(tmp_path):

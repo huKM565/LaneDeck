@@ -97,6 +97,36 @@ def test_last_revoke_wipes_credentials_from_restartable_configuration(tmp_path, 
     assert json.loads(source.read_text())["inbounds"] == []
 
 
+@pytest.mark.parametrize("failed_step", ["daemon-reload", "enable", "restart", "is-active"])
+def test_failed_service_start_identifies_step_and_exit_status_without_exposing_output(tmp_path, monkeypatch, failed_step):
+    from lanedeck import direct
+    from lanedeck.models import Settings
+    from lanedeck.relay import RelayError
+
+    directory, units = tmp_path / "direct", tmp_path / "units"
+    directory.mkdir()
+    units.mkdir()
+    (directory / "vless.meta.json").write_text(json.dumps(metadata(tmp_path)))
+    async def external(*args, **kwargs):
+        if args[:2] == ("systemctl", failed_step):
+            return 1, "untrusted output with private-secret"
+        if args[:2] == ("systemctl", "show"):
+            return 0, "Result=exit-code\nExecMainStatus=203\nIgnored=private-secret\n"
+        return 0, ""
+    monkeypatch.setattr(direct, "command", external)
+    settings = Settings("token", 1, bonding=False, direct_dir=directory,
+                        direct_bin=tmp_path / "xray", unit_dir=units)
+    manager = direct.DirectManager(settings, lock_path=tmp_path / "lock")
+    with pytest.raises(RelayError) as error:
+        asyncio.run(manager._start_prepared("vless", [DirectAccess(1, "vless", "test-credential")],
+                                            manager.unit("vless")))
+    assert f"systemctl {failed_step}" in str(error.value)
+    assert "ExecMainStatus=203" in str(error.value)
+    assert "journalctl -u lanedeck-vless.service" in str(error.value)
+    assert "private-secret" not in str(error.value)
+    assert "test-credential" not in str(error.value)
+
+
 def test_changing_users_of_a_prepared_server_does_not_depend_on_download_or_ca_availability(tmp_path, monkeypatch):
     import time
 
@@ -107,7 +137,9 @@ def test_changing_users_of_a_prepared_server_does_not_depend_on_download_or_ca_a
     directory, units = tmp_path / "direct", tmp_path / "units"
     directory.mkdir()
     units.mkdir()
-    binary = tmp_path / "xray"
+    engine = tmp_path / "engines"
+    engine.mkdir(mode=0o700)
+    binary = engine / "xray"
     binary.touch()
     cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
     cert.write_text("certificate")
@@ -126,5 +158,6 @@ def test_changing_users_of_a_prepared_server_does_not_depend_on_download_or_ca_a
     settings = Settings("token", 1, bonding=False, direct_dir=directory, direct_bin=binary, unit_dir=units)
     manager = DirectManager(settings, lock_path=tmp_path / "lock")
     asyncio.run(manager.apply("hysteria2", [DirectAccess(2, "hysteria2", "second-password")], "8.8.8.8", True))
+    assert engine.stat().st_mode & 0o001, "cached provisioning must repair olcrtc's access to Xray"
     config = (directory / "hysteria2.json").read_text()
     assert "revoked-secret" not in config and "second-password" in config

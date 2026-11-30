@@ -228,6 +228,7 @@ class DirectManager:
 
     async def _start_prepared(self, protocol: str, users: list[DirectAccess], unit: str) -> None:
         meta = self.metadata(protocol)
+        self.settings.direct_bin.parent.chmod(0o755)
         if protocol == "hysteria2":
             meta["certificate_data"] = Path(meta["certificate"]).read_text().splitlines()
             meta["certificate_key_data"] = Path(meta["certificate_key"]).read_text().splitlines()
@@ -253,7 +254,15 @@ class DirectManager:
         for args in (("daemon-reload",), ("enable", unit), ("restart", unit), ("is-active", "--quiet", unit)):
             result, _ = await command("systemctl", *args)
             if result:
-                raise RelayError(f"Служба {PROTOCOLS[protocol]} не запущена. Изменение осталось в очереди.")
+                details = [f"systemctl {args[0]}"]
+                with suppress(RelayError):
+                    code, status = await command("systemctl", "show", unit,
+                                                 "--property=Result", "--property=ExecMainStatus")
+                    if code == 0:
+                        details.extend(line for line in status.splitlines()
+                                       if re.fullmatch(r"(?:Result=[a-z-]{1,32}|ExecMainStatus=\d{1,3})", line))
+                raise RelayError(f"Служба {PROTOCOLS[protocol]} не запущена ({'; '.join(details)}). "
+                                 f"Изменение осталось в очереди. Журнал: journalctl -u {unit} -n 50 --no-pager")
         if protocol == "hysteria2":
             result, _ = await command("systemctl", "enable", "--now", "lanedeck-cert-renew.timer")
             if result:
