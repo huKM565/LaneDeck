@@ -48,6 +48,8 @@ class RecordingSession(BaseSession):
                 text=method.text,
                 reply_markup=method.reply_markup,
             )
+            # The last entry represents the latest updated view, including edits to an older message.
+            self.messages.pop(message_id, None)
             self.messages[message_id] = message
             return message
         return True
@@ -56,6 +58,7 @@ class RecordingSession(BaseSession):
 class OwnerChat:
     def __init__(self, service, owner=OWNER, on_bind=None):
         from lanedeck.telegram import create_dispatcher
+        self.service = service
 
         for name in ("list_rooms", "list_keys"):
             if not hasattr(service, name):
@@ -69,6 +72,10 @@ class OwnerChat:
             service.settings = SimpleNamespace(bonding=False)
         if not hasattr(service.settings, "bonding"):
             service.settings.bonding = False
+        if not hasattr(service, "status"):
+            async def status():
+                return {}
+            service.status = status
         self.dispatcher = create_dispatcher(service, owner, on_bind)
         self.session = RecordingSession()
         self.bot = Bot(token="123456:fake", session=self.session)
@@ -76,7 +83,15 @@ class OwnerChat:
 
     async def open(self, section):
         await self.message("/start")
-        await self.click(section)
+        if section == "Комнаты":
+            from lanedeck.telegram_common import PLATFORMS
+            await self.click("Подключения")
+            await self.click("MeetPipe")
+            rooms = self.service.list_rooms()
+            if rooms:
+                await self.click(PLATFORMS[rooms[0].platform])
+        else:
+            await self.click(section)
 
     async def message(self, text, actor=OWNER, chat_id=OWNER, chat_type="private"):
         await self.feed(
@@ -158,6 +173,7 @@ def test_only_owner_private_updates_can_download_files():
 
     async def scenario():
         await chat.open("Ключи")
+        await chat.click("Ещё")
         keys_menu = list(chat.session.messages.values())[-1]
         archive_button = chat.button("Скачать все файлы", keys_menu)
         chat.session.requests.clear()
@@ -202,7 +218,10 @@ def test_key_room_selection_preserves_changes_across_pages():
     async def scenario():
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        await chat.message(key.name)
+        await chat.click("MeetPipe")
+        await chat.click("Далее")
+        await chat.click("Выбрать отдельные")
+        await chat.click("Mamba / Jitsi")
         await chat.click("Выбрать все")
         await chat.click("Следующая")
         second_page = list(chat.session.messages.values())[-1]
@@ -210,11 +229,15 @@ def test_key_room_selection_preserves_changes_across_pages():
         await chat.click(f"Комната {excluded}")
         await chat.click("Предыдущая")
         await chat.click("Комната 1")
-        await chat.click("Сохранить")
-
+        await chat.click("Готово")
+        await chat.click("Далее")
+        await chat.message(key.name)
+        assert submitted == []
+        await chat.click("Создать ключ")
         assert excluded > 1
         assert submitted == [(key.name, [i for i in range(1, 1001) if i not in {1, excluded}])]
         assert all("secret" not in (method.text or "") for method in chat.session.requests if isinstance(method, (SendMessage, EditMessageText)))
+        await chat.click("Получить подключение")
         assert len([method for method in chat.session.requests if isinstance(method, SendDocument)]) == 1
 
     asyncio.run(scenario())
@@ -240,12 +263,14 @@ def test_room_wizard_uses_configured_jitsi_instance_and_default_name():
 
     async def scenario():
         await chat.open("Комнаты")
-        await chat.click("Добавить комнату")
-        await chat.click("Имя по умолчанию")
+        await chat.click("Добавить комнаты")
         await chat.click("Mamba")
         await chat.message("2")
         await chat.click("Следующая")
         await chat.click("meet11.example")
+        await chat.click("Имя по умолчанию")
+        assert created == []
+        await chat.click("Создать комнаты")
         assert created == [("", "jitsi", "https://meet11.example")] * 2
 
     asyncio.run(scenario())
@@ -266,13 +291,11 @@ def test_room_batch_creates_named_rooms_for_jitsi():
 
     async def scenario():
         await chat.open("Комнаты")
-        await chat.click("Добавить комнату")
-        await chat.message("Пачка")
+        await chat.click("Добавить комнаты")
         await chat.click("Mamba / Jitsi")
         await chat.message("3")
-        count_message = list(chat.session.messages.values())[-1]
-        instance = chat.button("https://meet99.example", count_message)
-        await chat.callback(instance, message=count_message)
+        await chat.message("Пачка")
+        await chat.click("Создать комнаты")
         assert created == [("Пачка-1", "jitsi", "https://meet99.example"),
                            ("Пачка-2", "jitsi", "https://meet99.example"),
                            ("Пачка-3", "jitsi", "https://meet99.example")]
@@ -292,11 +315,11 @@ def test_vkcalls_batch_takes_all_links_in_one_message():
 
     async def scenario():
         await chat.open("Комнаты")
-        await chat.click("Добавить комнату")
-        await chat.message("Звонки")
+        await chat.click("Добавить комнаты")
         await chat.click("VK Calls")
-        await chat.message("3")
         await chat.message("https://vk.ru/call/join/aaa\nhttps://vk.ru/call/join/bbb\nhttps://vk.ru/call/join/ccc")
+        await chat.message("Звонки")
+        await chat.click("Создать комнаты")
         assert created == [("Звонки-1", "vkcalls", "https://vk.ru/call/join/aaa"),
                            ("Звонки-2", "vkcalls", "https://vk.ru/call/join/bbb"),
                            ("Звонки-3", "vkcalls", "https://vk.ru/call/join/ccc")]
@@ -304,7 +327,7 @@ def test_vkcalls_batch_takes_all_links_in_one_message():
     asyncio.run(scenario())
 
 
-def test_vkcalls_batch_rejects_wrong_link_count_and_stays_in_wizard():
+def test_vkcalls_batch_rejects_invalid_links_and_stays_in_wizard():
     created = []
 
     async def create_room(name, platform, reference):
@@ -315,14 +338,14 @@ def test_vkcalls_batch_rejects_wrong_link_count_and_stays_in_wizard():
 
     async def scenario():
         await chat.open("Комнаты")
-        await chat.click("Добавить комнату")
-        await chat.message("Две")
+        await chat.click("Добавить комнаты")
         await chat.click("VK Calls")
-        await chat.message("2")
-        await chat.message("https://vk.ru/call/join/aaa")
+        await chat.message("https://wrong.example/call/join/aaa")
         assert created == []
-        assert "ровно 2" in chat.session.requests[-1].text
+        assert "Нужны ссылки" in chat.session.requests[-1].text
         await chat.message("https://vk.ru/call/join/aaa\nhttps://vk.ru/call/join/bbb")
+        await chat.message("Две")
+        await chat.click("Создать комнаты")
         assert created == [("Две-1", "vkcalls", "https://vk.ru/call/join/aaa"),
                            ("Две-2", "vkcalls", "https://vk.ru/call/join/bbb")]
 
@@ -340,10 +363,11 @@ def test_salutejazz_asks_for_existing_meeting_code_and_password():
 
     async def scenario():
         await chat.open("Комнаты")
-        await chat.click("Добавить комнату")
-        await chat.message("Jazz")
+        await chat.click("Добавить комнаты")
         await chat.click("SaluteJazz")
         await chat.message("abcd:passw1")
+        await chat.message("Jazz")
+        await chat.click("Создать комнаты")
         assert created == [("Jazz", "salutejazz", "abcd:passw1")]
 
     asyncio.run(scenario())
@@ -364,7 +388,7 @@ def test_stale_callback_gets_alert_instead_of_spinner():
 
 
 def test_button_labels_are_capped_by_utf8_bytes():
-    from lanedeck.telegram import clamp_bytes
+    from lanedeck.telegram_common import clamp_bytes
 
     value = clamp_bytes("Комната " + "Й" * 80, 64)
     assert len(value.encode("utf-8")) <= 64
@@ -372,7 +396,7 @@ def test_button_labels_are_capped_by_utf8_bytes():
     assert clamp_bytes("short", 64) == "short"
 
 
-def test_room_stop_requires_confirmation_and_cannot_be_replayed():
+def test_room_stop_is_immediate_and_repeated_stop_is_idempotent():
     existing = room(9, platform="salutejazz", reference="secretroom:secretpass")
     traffic = SimpleNamespace(up=1, down=2, today_up=1, today_down=2)
     changes = []
@@ -396,14 +420,10 @@ def test_room_stop_requires_confirmation_and_cannot_be_replayed():
         await chat.click("Комната 9")
         room_message = list(chat.session.messages.values())[-1]
         assert "secretpass" not in room_message.text
-
-        await chat.click("Остановить")
-        confirmation = list(chat.session.messages.values())[-1]
-        confirm_data = confirmation.reply_markup.inline_keyboard[0][0].callback_data
-        assert changes == []
-
-        await chat.click("Подтвердить")
-        await chat.callback(confirm_data, message=confirmation)
+        stop = chat.button("Остановить", room_message)
+        await chat.callback(stop, message=room_message)
+        assert changes == [(9, False)]
+        await chat.callback(stop, message=room_message)
         assert changes == [(9, False)]
 
     asyncio.run(scenario())
@@ -462,11 +482,11 @@ def test_home_has_three_main_buttons_without_a_command_wall():
         await chat.message('/start')
         message = list(chat.session.messages.values())[-1]
         actions = [Action.unpack(button.callback_data).name for row in message.reply_markup.inline_keyboard for button in row]
-        assert actions == ['rooms', 'keys', 'status']
+        assert actions == ['keys', 'connections', 'status']
         assert '/master' not in message.text
         assert '/room_add' not in message.text
         assert 'LaneDeck' in message.text
-        assert 'пока нет' in message.text
+        assert 'Начните с раздела' not in message.text
 
     asyncio.run(scenario())
 
@@ -497,15 +517,13 @@ def test_room_count_can_be_chosen_with_buttons_and_stale_choices_are_rejected():
 
     async def scenario():
         await chat.open('Комнаты')
-        await chat.click('Добавить комнату')
-        await chat.message('Группа')
+        await chat.click('Добавить комнаты')
         await chat.click('Mamba / Jitsi')
         count_message = list(chat.session.messages.values())[-1]
         four = chat.button('4', count_message)
         await chat.callback(four, message=count_message)
-        instance_message = list(chat.session.messages.values())[-1]
-        instance = chat.button('https://meet11.example', instance_message)
-        await chat.callback(instance, message=instance_message)
+        await chat.message('Группа')
+        await chat.click('Создать комнаты')
         assert created == [(f'Группа-{number}', 'jitsi', 'https://meet11.example') for number in range(1, 5)]
         await chat.callback(four, message=count_message)
         assert len(created) == 4
@@ -518,8 +536,8 @@ def test_menu_navigation_cancels_room_creation():
 
     async def scenario():
         await chat.open('Комнаты')
-        await chat.click('Добавить комнату')
-        await chat.click('Меню')
+        await chat.click('Добавить комнаты')
+        await chat.message('/start')
         await chat.message('Это уже не имя комнаты')
         message = list(chat.session.messages.values())[-1]
         assert 'имя' not in message.text.lower()
@@ -570,8 +588,8 @@ def test_downloaded_files_keep_navigation_buttons():
         assert document.document.data == b'personal-file'
         assert document.caption
         actions = [Action.unpack(button.callback_data).name for row in document.reply_markup.inline_keyboard for button in row]
-        assert actions == ['keys', 'home']
-        await chat.click('Ключи')
+        assert actions == ['keys']
+        await chat.click('К ключам')
         assert isinstance(chat.session.requests[-1], SendMessage)
         assert 'Ключи доступа' in chat.session.requests[-1].text
 
@@ -587,11 +605,13 @@ def test_server_status_is_readable_and_refreshable():
     async def scenario():
         await chat.open('Сервер')
         message = list(chat.session.messages.values())[-1]
-        assert '🟢 Работает' in message.text
-        assert '🔴 Ошибка' in message.text
+        assert 'Сегодня' in message.text
+        assert 'Есть подключения' in message.text
         assert 'active' not in message.text
-        assert chat.button('Обновить', message)
         await chat.click('Обновить')
+        await chat.click('Настройки')
+        assert '🟢 Работает' in list(chat.session.messages.values())[-1].text
+        assert '🔴 Ошибка' in list(chat.session.messages.values())[-1].text
 
     asyncio.run(scenario())
 
@@ -603,8 +623,7 @@ def test_room_count_callback_enforces_limit():
 
     async def scenario():
         await chat.open('Комнаты')
-        await chat.click('Добавить комнату')
-        await chat.message('Комната')
+        await chat.click('Добавить комнаты')
         await chat.click('Mamba / Jitsi')
         message = list(chat.session.messages.values())[-1]
         choice = Action.unpack(chat.button('4', message))
@@ -620,16 +639,18 @@ def test_old_cancel_button_does_not_cancel_a_new_wizard():
 
     async def scenario():
         await chat.open('Комнаты')
-        await chat.click('Добавить комнату')
+        await chat.click('Добавить комнаты')
         old_message = list(chat.session.messages.values())[-1]
         old_cancel = chat.button('Отмена', old_message)
-        await chat.click('Меню')
-        await chat.click('Комнаты')
-        await chat.click('Добавить комнату')
+        await chat.message('/start')
+        await chat.click('Подключения')
+        await chat.click('MeetPipe')
+        await chat.click('Добавить комнаты')
+        new_message = list(chat.session.messages.values())[-1]
+        new_choice = chat.button('SaluteJazz', new_message)
         await chat.callback(old_cancel, message=old_message)
-        await chat.message('Новая встреча')
-        message = list(chat.session.messages.values())[-1]
-        assert chat.button('SaluteJazz', message)
+        await chat.callback(new_choice, message=new_message)
+        assert 'код:пароль' in list(chat.session.messages.values())[-1].text
 
     asyncio.run(scenario())
 
@@ -645,10 +666,11 @@ def test_direct_only_key_can_be_created_without_rooms(tmp_path):
     async def scenario():
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        await chat.message("Телефон")
         await chat.click("VLESS")
         await chat.click("Hysteria2")
-        await chat.click("Сохранить")
+        await chat.click("Далее")
+        await chat.message("Телефон")
+        await chat.click("Создать ключ")
         keys = service.list_keys()
         assert len(keys) == 1
         assert set(service.key_protocols(keys[0].id)) == {"vless", "hysteria2"}
@@ -671,9 +693,10 @@ def test_hysteria_key_creation_collects_host_and_explicit_acme_acceptance(tmp_pa
     async def scenario():
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        await chat.message("Телефон")
         await chat.click("Hysteria2")
-        await chat.click("Сохранить")
+        await chat.click("Далее")
+        await chat.message("Телефон")
+        await chat.click("Создать ключ")
         assert service.list_keys() == []
         await chat.message("192.168.1.1")
         assert service.direct_settings()["host"] == ""

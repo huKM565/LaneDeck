@@ -78,10 +78,17 @@ class Service:
     def key_ready(self, key_id: int) -> bool:
         return not self.key_pending(key_id) and not self.key_direct_pending(key_id)
 
-    async def retry_connections(self) -> None:
+    async def retry_connections(self, protocols: list[str] | None = None) -> None:
         for entry in self.store.direct_states():
+            if protocols is not None and entry["protocol"] not in protocols:
+                continue
             self.store.retry_direct(entry["protocol"])
-        self._direct_retry.clear()
+            self._direct_retry.pop(entry["protocol"], None)
+
+    async def retry_key_connections(self, key_id: int) -> None:
+        self.store.key(key_id)
+        await self.retry_connections(protocols=[job["protocol"] for job in self.key_direct_pending(key_id)])
+        await self._apply_key_changes(key_id)
 
     async def _direct_stats(self, protocol: str) -> None:
         try:
@@ -105,6 +112,7 @@ class Service:
 
     async def _reconcile_direct(self) -> None:
         async with self._direct_lock:
+            completed = []
             if not self._direct_started:
                 self._direct_started = True
                 for entry in self.store.direct_states():
@@ -127,8 +135,10 @@ class Service:
                     continue
                 self.store.settle_direct(protocol, job["revision"])
                 self._direct_retry.pop(protocol, None)
-                if self.notify:
-                    await self.notify(f"✅ {PROTOCOLS[protocol]}: изменения применены. Откройте карточку ключа для файла подключения.")
+                if not any(item["protocol"] == protocol for item in self.store.direct_jobs()):
+                    completed.append(PROTOCOLS[protocol])
+            if self.notify and completed:
+                await self.notify("✅ Подключения обновлены: " + ", ".join(completed) + ".\nОткройте ключ, чтобы получить файл подключения.")
 
     def _room_lock(self, room_id: int) -> asyncio.Lock:
         lock = self._room_locks.get(room_id)
