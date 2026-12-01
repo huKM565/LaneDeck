@@ -19,7 +19,6 @@ class MeetingRelay(Relay):
 def service(tmp_path):
     store = Store(tmp_path / "bot.db")
     app = Service(Settings("token", 42, bonding=False, db_path=tmp_path / "bot.db"), store, MeetingRelay())
-    app.configure_direct("8.8.8.8", acme_accepted=True)
     yield app
     store.close()
 
@@ -36,38 +35,14 @@ def last(chat):
     return list(chat.session.messages.values())[-1]
 
 
-def test_new_key_starts_with_protocols_and_never_shows_rooms_for_direct_only(service):
-    chat = OwnerChat(service)
-    async def scenario():
-        await add_rooms(service)
-        await chat.open("Ключи")
-        await chat.click("Создать ключ")
-        labels = [button.text for row in last(chat).reply_markup.inline_keyboard for button in row]
-        assert any("VLESS" in text for text in labels)
-        assert any("Hysteria2" in text for text in labels)
-        assert any("MeetPipe" in text for text in labels)
-        assert not any("jitsi room" in text for text in labels)
-        await chat.click("VLESS")
-        await chat.click("Далее")
-        await chat.message("Телефон")
-        assert service.list_keys() == []
-        assert "Телефон" in last(chat).text
-        await chat.click("Создать ключ")
-        key = service.list_keys()[0]
-        assert service.key_protocols(key.id) == ["vless"]
-        assert service.key_rooms(key.id) == []
-    asyncio.run(scenario())
 
 
-def test_groups_only_appear_after_meetpipe_and_back_preserves_selection(service):
+def test_key_group_selection_survives_back_navigation(service):
     chat = OwnerChat(service)
     async def scenario():
         rooms = await add_rooms(service)
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        await chat.click("MeetPipe")
-        await chat.click("Hysteria2")
-        await chat.click("Далее")
         assert "Mamba / Jitsi" in " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
         assert "jitsi room" not in last(chat).text
         await chat.click("Mamba / Jitsi")
@@ -81,7 +56,6 @@ def test_groups_only_appear_after_meetpipe_and_back_preserves_selection(service)
         await chat.click("Создать ключ")
         key = service.list_keys()[0]
         assert {room.id for room in service.key_rooms(key.id)} == {room.id for room in rooms if room.platform == "jitsi"}
-        assert service.key_protocols(key.id) == ["hysteria2"]
     asyncio.run(scenario())
 
 
@@ -90,25 +64,22 @@ def test_editing_an_existing_partial_selection_does_not_expand_to_whole_groups(s
     async def scenario():
         rooms = await add_rooms(service)
         chosen = [rooms[0].id, rooms[-1].id]
-        key = await service.create_key("Старый ключ", chosen, protocols=["vless"])
+        key = await service.create_key("Старый ключ", chosen)
         await chat.open("Ключи")
         await chat.click("Старый ключ")
         await chat.click("Изменить")
         await chat.click("Далее")
-        await chat.click("Далее")
         await chat.click("Сохранить")
         assert [room.id for room in service.key_rooms(key.id)] == chosen
-        assert service.key_protocols(key.id) == ["vless"]
     asyncio.run(scenario())
 
 
-def test_connections_first_show_types_then_platforms_then_only_that_platform(service):
+def test_connections_show_platforms_then_only_that_platform(service):
     chat = OwnerChat(service)
     async def scenario():
         await add_rooms(service)
         await chat.open("Подключения")
         assert "jitsi room" not in last(chat).text
-        await chat.click("MeetPipe")
         await chat.click("Mamba / Jitsi")
         labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
         assert "jitsi room" in labels and "vkcalls room" not in labels
@@ -135,23 +106,12 @@ def test_key_card_is_short_and_revocation_is_in_secondary_actions(service):
     asyncio.run(scenario())
 
 
-def test_retry_of_one_key_does_not_restart_other_protocols(service):
-    async def scenario():
-        first = await service.create_key("VLESS", [], protocols=["vless"])
-        await service.create_key("Hysteria", [], protocols=["hysteria2"])
-        before = {entry["protocol"]: entry["revision"] for entry in service.store.direct_jobs()}
-        await service.retry_key_connections(first.id)
-        after = {entry["protocol"]: entry["revision"] for entry in service.store.direct_jobs()}
-        assert after["hysteria2"] == before["hysteria2"]
-        assert after["vless"] > before["vless"]
-    asyncio.run(scenario())
 
 
 def test_room_creation_starts_with_platform_and_waits_for_confirmation(service):
     chat = OwnerChat(service)
     async def scenario():
         await chat.open("Подключения")
-        await chat.click("MeetPipe")
         await chat.click("Добавить комнаты")
         assert chat.button("Mamba / Jitsi", last(chat))
         await chat.click("Mamba / Jitsi")
@@ -168,8 +128,6 @@ def test_room_can_be_added_inside_key_creation_without_losing_the_key_draft(serv
     async def scenario():
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        await chat.click("MeetPipe")
-        await chat.click("Далее")
         await chat.click("Добавить комнаты")
         await chat.click("Mamba / Jitsi")
         await chat.click("1")
@@ -190,8 +148,6 @@ def test_returning_to_groups_recovers_if_a_selected_room_was_deleted(service):
         rooms = await add_rooms(service)
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        await chat.click("MeetPipe")
-        await chat.click("Далее")
         await chat.click("Mamba / Jitsi")
         await chat.click("Далее")
         await chat.message("Телефон")
@@ -215,7 +171,6 @@ def test_partial_room_batch_reports_one_error_and_does_not_replay_completed_room
     async def scenario():
         await service.create_room("Существующая", "vkcalls", "https://vk.ru/call/join/bbb")
         await chat.open("Подключения")
-        await chat.click("MeetPipe")
         await chat.click("Добавить комнаты")
         await chat.click("VK Calls")
         await chat.message("https://vk.ru/call/join/aaa\nhttps://vk.ru/call/join/bbb")

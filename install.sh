@@ -538,6 +538,16 @@ switch_release() {
     mv -fT -- "$release/current.new" "$app_home/current"
 }
 
+retired_direct=false
+for unit in lanedeck-cert-renew.timer lanedeck-cert-renew.service lanedeck-vless.service lanedeck-hysteria2.service; do
+    [ -f "$unit_dir/$unit" ] || continue
+    retired_direct=true
+    printf 'Отключаю удалённую функцию: %s...\n' "$unit"
+    timeout --kill-after=2s 20s systemctl stop "$unit" || die "Не удалось остановить $unit. Обновление прервано."
+    timeout --kill-after=2s 10s systemctl disable "$unit" || die "Не удалось отключить $unit. Обновление прервано."
+    rm -f -- "$unit_dir/$unit"
+done
+
 systemctl daemon-reload
 switch_release "$release"
 release_active=true
@@ -558,6 +568,11 @@ if ! start_bot || ! systemctl is-active --quiet lanedeck.service; then
         systemctl restart lanedeck.service || true
     fi
     die "Бот не запустился. Проверьте journalctl -u lanedeck.service."
+fi
+
+if { [ "$upgrade" = true ] || [ "$retired_direct" = true ]; } && [ -z "$root" ]; then
+    (cd "$app_home/app" && "$app_home/venv/bin/python" -m lanedeck.cleanup) \
+        || die "Бот обновлён, но не удалось удалить старые правила firewall LaneDeck."
 fi
 
 case "$previous_release" in

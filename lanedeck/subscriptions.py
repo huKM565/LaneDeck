@@ -6,10 +6,9 @@ from .models import Room
 PROVIDERS = {"jitsi": "Jitsi", "vkcalls": "VK Calls", "salutejazz": "SaluteJazz"}
 
 
-def render(name: str, secret: str, rooms: list[Room], bond_uuid: str | None,
-           direct_links: list[str] | None = None) -> bytes:
-    if not rooms and not direct_links:
-        raise ValueError("В этом ключе пока нет подключений.")
+def render(name: str, secret: str, rooms: list[Room], bond_uuid: str | None) -> bytes:
+    if not rooms:
+        raise ValueError("В этом ключе пока нет комнат.")
     lines = [f"#name: {name}", f"#update: {int(time())}", ""]
     if bond_uuid:
         grouped = defaultdict(list)
@@ -31,10 +30,6 @@ def render(name: str, secret: str, rooms: list[Room], bond_uuid: str | None,
     if not bond_uuid:
         for room in rooms:
             lines.extend([room_uri(room, secret), f"##name: {room.name}", f"##group: {name}", ""])
-    for link in direct_links or []:
-        if any(char in link for char in "\r\n") or not link.startswith(("vless://", "hysteria2://")):
-            raise ValueError("Недействительная ссылка прямого подключения.")
-        lines.extend([link, f"##group: {name}", ""])
     return "\n".join(lines).encode()
 
 

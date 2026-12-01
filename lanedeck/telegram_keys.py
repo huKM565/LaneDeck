@@ -1,4 +1,4 @@
-"""The key editor: connection types, optional room groups, name, review."""
+"""The key editor: room groups, name, review."""
 
 from html import escape
 
@@ -17,9 +17,7 @@ from .telegram_common import (
     render,
 )
 
-TYPES = ("vless", "hysteria2", "rooms")
-LABELS = {"vless": "VLESS", "hysteria2": "Hysteria2", "rooms": "MeetPipe · комнаты"}
-STEPS = (KeySetup.types, KeySetup.providers, KeySetup.details, KeySetup.rooms, KeySetup.name, KeySetup.review)
+STEPS = (KeySetup.providers, KeySetup.details, KeySetup.rooms, KeySetup.name, KeySetup.review)
 
 
 class KeyWizard:
@@ -31,12 +29,9 @@ class KeyWizard:
         router.callback_query.register(self.action, Action.filter(F.name.startswith("kw_")))
 
     async def start(self, event, state: FSMContext, name: str = "", key_id: int | None = None,
-                    selected: list[int] | None = None, protocols: list[str] | None = None) -> None:
-        types = list(protocols or [])
-        if selected:
-            types.append("rooms")
-        await self.ui.begin(state, KeySetup.types, key_id=key_id, key_name=name, selected=selected or [], types=types)
-        await self.types(event, state)
+                    selected: list[int] | None = None) -> None:
+        await self.ui.begin(state, KeySetup.providers, key_id=key_id, key_name=name, selected=selected or [])
+        await self.providers(event, state)
 
     @staticmethod
     def controls(data: dict, step, *, next_button: bool = False) -> list:
@@ -46,15 +41,6 @@ class KeyWizard:
         rows.append([button("← Назад", "kw_back", target=STEPS.index(step), token=data["token"]),
                      button("Отмена", "kw_cancel", token=data["token"])])
         return rows
-
-    async def types(self, event, state: FSMContext) -> None:
-        await state.set_state(KeySetup.types)
-        data = await state.get_data()
-        rows = [[button(f"{'✅' if item in data['types'] else '▫️'} {LABELS[item]}", "kw_type", index, token=data["token"])]
-                for index, item in enumerate(TYPES)]
-        title = "Изменить подключения" if data["key_id"] is not None else "Новый ключ"
-        await render(event, f"🔑 <b>{title}</b>\n\n<b>Какие подключения нужны?</b>\nМожно выбрать несколько.",
-                     rows + self.controls(data, KeySetup.types, next_button=True))
 
     async def providers(self, event, state: FSMContext) -> None:
         await state.set_state(KeySetup.providers)
@@ -130,21 +116,18 @@ class KeyWizard:
 
     @staticmethod
     def selection(data: dict) -> dict:
-        return {**data, "selected": data["selected"] if "rooms" in data["types"] else [],
-                "protocols": [item for item in TYPES[:2] if item in data["types"]]}
+        return dict(data)
 
     async def review(self, event, state: FSMContext) -> None:
         await state.set_state(KeySetup.review)
         data = await state.get_data()
         selection = self.selection(data)
         lines = ["🔑 <b>Проверьте ключ</b>", f"Имя: <b>{escape(data['key_name'])}</b>"]
-        lines.extend(f"✓ {LABELS[item]}" for item in TYPES[:2] if item in data["types"])
-        if "rooms" in data["types"]:
-            selected = set(selection["selected"])
-            for platform, label in PLATFORMS.items():
-                count = sum(room.platform == platform and room.id in selected for room in self.service.list_rooms())
-                if count:
-                    lines.append(f"✓ {label} · комнат: {count}")
+        selected = set(selection["selected"])
+        for platform, label in PLATFORMS.items():
+            count = sum(room.platform == platform and room.id in selected for room in self.service.list_rooms())
+            if count:
+                lines.append(f"✓ {label} · комнат: {count}")
         label = "Сохранить изменения" if data["key_id"] is not None else "Создать ключ"
         rows = [[button(label, "kw_confirm", token=data["token"])]] + self.controls(data, KeySetup.review)
         await render(event, "\n\n".join(lines), rows)
@@ -160,20 +143,16 @@ class KeyWizard:
             await self.review(event, state)
 
     async def save(self, event, state: FSMContext, selection: dict) -> None:
-        protocols = selection.get("protocols", [])
         available = {room.id for room in self.service.list_rooms()}
         selected = set(selection["selected"])
         if not selected <= available:
             raise ValueError("Состав комнат изменился. Вернитесь к выбору комнат.")
-        if not selected and not protocols:
-            raise ValueError("Выберите хотя бы одно подключение.")
+        if not selected:
+            raise ValueError("Выберите хотя бы одну комнату.")
         if selection["key_id"] is None:
-            if protocols:
-                key = await self.service.create_key(selection["key_name"], sorted(selected), protocols=protocols)
-            else:
-                key = await self.service.create_key(selection["key_name"], sorted(selected))
+            key = await self.service.create_key(selection["key_name"], sorted(selected))
         else:
-            key = await self.service.replace_key_access(selection["key_id"], sorted(selected), protocols)
+            key = await self.service.replace_key_rooms(selection["key_id"], sorted(selected))
         await state.clear()
         await self.ui.key_card(event, key.id, 0)
 
@@ -182,7 +161,7 @@ class KeyWizard:
         current = await state.get_state()
         action = callback_data.name
         required = {
-            "kw_type": KeySetup.types, "kw_group": KeySetup.providers, "kw_details": KeySetup.providers,
+            "kw_group": KeySetup.providers, "kw_details": KeySetup.providers,
             "kw_provider": KeySetup.details, "kw_room": KeySetup.rooms, "kw_all": KeySetup.rooms,
             "kw_none": KeySetup.rooms, "kw_page": KeySetup.rooms, "kw_groups": KeySetup.rooms,
             "kw_confirm": KeySetup.review, "kw_add_rooms": KeySetup.providers,
@@ -192,17 +171,10 @@ class KeyWizard:
         if action == "kw_cancel":
             await state.clear()
             await self.ui.keys(event, "keys", 0)
-        elif action == "kw_type":
-            if not 0 <= callback_data.target < len(TYPES):
-                raise ValueError("Подключение недоступно.")
-            types = set(data["types"])
-            types.symmetric_difference_update([TYPES[callback_data.target]])
-            await state.update_data(types=sorted(types))
-            await self.types(event, state)
         elif action == "kw_back":
             if not 0 <= callback_data.target < len(STEPS) or current != STEPS[callback_data.target].state:
                 raise ValueError("Кнопка устарела.")
-            if current == KeySetup.types.state:
+            if current == KeySetup.providers.state:
                 await state.clear()
                 if data["key_id"] is not None:
                     await self.ui.key_card(event, data["key_id"], 0)
@@ -214,19 +186,12 @@ class KeyWizard:
                 await self.providers(event, state)
             elif current == KeySetup.review.state and data["key_id"] is None:
                 await self.name(event, state)
-            elif current in (KeySetup.name.state, KeySetup.review.state) and "rooms" in data["types"]:
+            elif current in (KeySetup.name.state, KeySetup.review.state):
                 await self.providers(event, state)
             else:
-                await self.types(event, state)
+                await self.providers(event, state)
         elif action == "kw_next":
-            if current == KeySetup.types.state:
-                if not data["types"]:
-                    raise ValueError("Выберите подключения.")
-                if "rooms" in data["types"]:
-                    await self.providers(event, state)
-                else:
-                    await self.advance(event, state)
-            elif current == KeySetup.providers.state:
+            if current == KeySetup.providers.state:
                 if not set(data["selected"]) & {room.id for room in self.service.list_rooms()}:
                     raise ValueError("Выберите хотя бы одну комнату.")
                 await self.advance(event, state)
@@ -235,14 +200,7 @@ class KeyWizard:
             else:
                 raise ValueError("Кнопка устарела.")
         elif action == "kw_confirm":
-            selection = self.selection(data)
-            config = self.service.direct_settings()
-            if selection["protocols"] and not config["host"]:
-                await self.ui.ask_server_host(event, state, selection=selection)
-            elif "hysteria2" in selection["protocols"] and not config["acme_accepted"]:
-                await self.ui.ask_certificate(event, state, selection=selection)
-            else:
-                await self.save(event, state, selection)
+            await self.save(event, state, self.selection(data))
         elif action == "kw_details":
             await self.details(event, state)
         elif action == "kw_add_rooms":

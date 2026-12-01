@@ -20,7 +20,6 @@ from aiogram.types import (
     Message,
 )
 
-from .direct import PROTOCOLS, normalize_host
 from .models import AccessKey, Room
 from .service import Service
 from .telegram_common import (
@@ -30,7 +29,6 @@ from .telegram_common import (
     Confirmation,
     KeySetup,
     RoomSetup,
-    ServerSetup,
     button,
     navigation,
     origin_message,
@@ -104,17 +102,13 @@ class TelegramUI:
         self.router.message.register(self.room_wizard.vk_input, RoomSetup.vk_link, plain_text)
         self.router.message.register(self.room_wizard.jazz_input, RoomSetup.jazz_link, plain_text)
         self.router.message.register(self.key_wizard.name_input, KeySetup.name, plain_text)
-        self.router.message.register(self.server_host, ServerSetup.host, plain_text)
         self.router.message.register(self.unrecognized)
 
         actions = {
-            self.main_action: ("home", "rooms", "keys", "revoked", "keys_tools", "status", "server_more", "archive", "room_add", "key_new", "direct_setup", "direct_retry"),
-            self.connection_action: ("connections", "platforms", "platform_rooms", "direct_card"),
+            self.main_action: ("home", "rooms", "keys", "revoked", "keys_tools", "status", "server_more", "archive", "room_add", "key_new"),
+            self.connection_action: ("connections", "platforms", "platform_rooms"),
             self.room_action: ("room", "room_more", "check", "start", "stop", "delete"),
             self.key_action: ("key", "key_more", "key_details", "key_retry", "download", "edit", "revoke"),
-            self.certificate_action: ("cert_yes", "cert_skip"),
-            self.suggested_host_action: ("host_use",),
-            self.setup_back: ("setup_back",),
             self.confirm_action: ("confirm", "discard"),
             self.cancel: ("cancel",),
             self.idle: ("idle",),
@@ -132,8 +126,8 @@ class TelegramUI:
         await state.clear()
         if command.command == "help":
             await render(event, "❔ <b>Как пользоваться LaneDeck</b>\n\n"
-                         "1. В «Ключах» выберите комнаты, VLESS или Hysteria2.\n"
-                         "2. Для MeetPipe выберите площадки на следующем шаге. Прямые подключения бот подготовит сам.\n"
+                         "1. Добавьте комнаты MeetPipe в разделе «Подключения».\n"
+                         "2. В «Ключах» выберите площадки или отдельные комнаты.\n"
                          "3. Задайте имя, проверьте итог и нажмите «Создать ключ».\n"
                          "4. Получите файл подключения в карточке ключа и импортируйте его в MultiLane.\n\n"
                          "📊 В разделе «Сервер» — состояние служб и трафик.\n"
@@ -148,20 +142,10 @@ class TelegramUI:
 
     async def main_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
         await state.clear()
-        if callback_data.name == "direct_retry" and callback_data.target:
-            protocol = list(PROTOCOLS)[callback_data.target - 1]
-            await self.service.retry_connections(protocols=[protocol])
-            await self.direct_card(event, protocol)
-            return
         await self.open_main(event, state, callback_data.name, callback_data.page)
 
     async def open_main(self, event: Message | CallbackQuery, state: FSMContext, name: str, page: int) -> None:
-        if name == "direct_setup":
-            await self.ask_server_host(event, state)
-        elif name == "direct_retry":
-            await self.service.retry_connections()
-            await self.status(event, 0)
-        elif name == "home":
+        if name == "home":
             await self.home(event)
         elif name == "rooms":
             await self.platforms(event)
@@ -210,35 +194,9 @@ class TelegramUI:
             if not 1 <= callback_data.target <= len(PLATFORMS):
                 raise ValueError("Площадка недоступна.")
             await self.rooms(event, callback_data.page, list(PLATFORMS)[callback_data.target - 1])
-        elif action == "direct_card":
-            if not 1 <= callback_data.target <= len(PROTOCOLS):
-                raise ValueError("Подключение недоступно.")
-            await self.direct_card(event, list(PROTOCOLS)[callback_data.target - 1])
 
     async def connections(self, event) -> None:
-        summary = await self.service.status()
-        rows = []
-        for index, (protocol, label) in enumerate(PROTOCOLS.items(), 1):
-            value = summary.get(label, "Не настроен")
-            icon = value.split()[0] if value.startswith(("🟢", "⚪", "⏳", "🔴", "⚠️")) else "⚪"
-            rows.append([button(f"{icon} {label}", "direct_card", index)])
-        rows.append([button(f"🎥 MeetPipe · комнат: {len(self.service.list_rooms())}", "platforms")])
-        rows.append([button("← Главное меню", "home")])
-        await render(event, "🌐 <b>Подключения</b>\n\nЗдесь настраивается сервер. Доступ пользователям выдаётся в «Ключах».", rows)
-
-    async def direct_card(self, event, protocol: str) -> None:
-        summary = await self.service.status()
-        label = PROTOCOLS[protocol]
-        value = summary.get(label, "Ещё не настроен. Выберите этот протокол при создании ключа — бот подготовит сервер.")
-        text = f"🌐 <b>{label}</b>\n\n{escape(short(value, 650))}"
-        if protocol == "vless":
-            text += "\n\nREALITY · TCP. Собственный сертификат не нужен."
-        else:
-            text += "\n\nQUIC · UDP. Сертификат выпускается и продлевается автоматически."
-        index = list(PROTOCOLS).index(protocol) + 1
-        await render(event, text, [[button("🔑 Создать ключ", "key_new")],
-                     [button("Настройка адреса", "direct_setup"), button("Повторить подготовку", "direct_retry", index)],
-                     [button("← Подключения", "connections")]])
+        await self.platforms(event)
 
     async def platforms(self, event) -> None:
         rooms = self.service.list_rooms()
@@ -248,7 +206,7 @@ class TelegramUI:
             if group:
                 online = sum(room.running and room.last_link == "up" for room in group)
                 rows.append([button(f"{label} · {online}/{len(group)} онлайн", "platform_rooms", index)])
-        rows += [[button("➕ Добавить комнаты", "room_add")], [button("← Подключения", "connections")]]
+        rows += [[button("➕ Добавить комнаты", "room_add")], [button("← Главное меню", "home")]]
         await render(event, "🎥 <b>Площадки MeetPipe</b>\n\n" + ("Выберите площадку." if rooms else "Комнат пока нет. Добавьте первую площадку."), rows)
 
     async def rooms(self, event: Message | CallbackQuery, page: int, platform: str | None = None) -> None:
@@ -312,13 +270,13 @@ class TelegramUI:
     async def keys(self, event, view: str, page: int) -> None:
         all_keys = self.service.list_keys()
         revoked = view == "revoked"
-        keys = [key for key in all_keys if ((key.revoked_at is not None and not self.service.key_pending(key.id)
-                 and not self.service.key_direct_pending(key.id)) == revoked)]
+        keys = [key for key in all_keys
+                if (key.revoked_at is not None and not self.service.key_pending(key.id)) == revoked]
         current, page, pages = paginate(keys, page)
         rows = []
         for key in current:
-            pending = bool(self.service.key_pending(key.id) or self.service.key_direct_pending(key.id))
-            status = self.key_state(key, pending)
+            pending = bool(self.service.key_pending(key.id))
+            status = self.key_state(key, pending, bool(self.service.key_rooms(key.id)))
             rows.append([button(f"{status.split()[0]} {key.name}", "key", key.id)])
         rows.append(navigation(view, page, pages))
         if not revoked:
@@ -331,34 +289,33 @@ class TelegramUI:
         await render(event, f"🔑 <b>{title}</b>\n\n{body}", rows)
 
     @staticmethod
-    def key_state(key: AccessKey, pending: bool) -> str:
+    def key_state(key: AccessKey, pending: bool, has_rooms: bool = True) -> str:
         if key.revoked_at is not None:
             return "🟡 Отзывается" if pending else "🚫 Отозван"
+        if not pending and not has_rooms:
+            return "⚪ Нет комнат"
         return "🟡 Применяется" if pending else "🟢 Действует"
 
     async def key_card(self, event, key_id: int, page: int = 0) -> None:
         key = self.service.get_key(key_id)
         pending = self.service.key_pending(key.id)
-        direct_pending = self.service.key_direct_pending(key.id)
         traffic = self.service.key_traffic(key.id)
         rooms = self.service.key_rooms(key.id)
         counts = Counter(room.platform for room in rooms)
-        direct = [PROTOCOLS[item] for item in self.service.key_protocols(key.id)]
-        labels = ([" · ".join(direct)] if direct else []) + [f"{PLATFORMS[platform]} · {count}" for platform, count in counts.items()]
-        lines = [f"🔑 <b>{escape(short(key.name, 120))}</b>\n{self.key_state(key, bool(pending or direct_pending))}",
+        labels = [f"{PLATFORMS[platform]} · {count}" for platform, count in counts.items()]
+        lines = [f"🔑 <b>{escape(short(key.name, 120))}</b>\n{self.key_state(key, bool(pending), bool(rooms))}",
                  escape("\n".join(labels)) or "Подключений нет",
                  f"Сегодня · UTC\n{traffic_line(traffic, today=True)}\n\nВсего\n{traffic_line(traffic)}"]
-        if pending or direct_pending:
-            errors = [job["last_error"] for job in direct_pending if job["last_error"]]
-            lines.append("⚠️ " + escape(short(errors[0], 240)) if errors else "⏳ Подготавливаю подключения. Когда всё будет готово, сообщу.")
+        if pending:
+            lines.append("⏳ Применяю доступ к комнатам. Нажмите «Обновить», чтобы проверить состояние.")
         rows = []
         if key.revoked_at is None:
-            if not pending and not direct_pending and labels:
+            if not pending and labels:
                 rows.append([button("📥 Получить подключение", "download", key.id)])
             rows.append([button("Изменить", "edit", key.id), button("Ещё", "key_more", key.id)])
         else:
             rows.append([button("Подробности", "key_details", key.id)])
-        if pending or direct_pending:
+        if pending:
             rows.append([button("Обновить", "key", key.id), button("Повторить", "key_retry", key.id)])
         rows.append([button("← К ключам", "keys")])
         await render(event, "\n\n".join(lines), rows)
@@ -396,7 +353,7 @@ class TelegramUI:
                 raise ValueError("Ключ отозван.")
             if action == "edit":
                 room_ids = [room.id for room in self.service.key_rooms(key_id) if not room.deleted]
-                await self.start_selection(event, state, key.name, key.id, room_ids, self.service.key_protocols(key_id))
+                await self.start_selection(event, state, key.name, key.id, room_ids)
             else:
                 text = (f"🚫 <b>Отозвать ключ «{escape(short(key.name, 140))}»?</b>\n\n"
                         "Этот ключ больше не сможет подключаться к серверу. Отменить отзыв нельзя.")
@@ -413,7 +370,7 @@ class TelegramUI:
         if len(lines) == 1:
             lines.append("Подключения пока не настроены.")
         lines.append("<i>Статистика обновляется раз в минуту.</i>")
-        await render(event, "\n\n".join(lines), [[button("Обновить", "status"), button("Настройки и службы", "server_more")],
+        await render(event, "\n\n".join(lines), [[button("Обновить", "status"), button("Состояние служб", "server_more")],
                      [button("← Главное меню", "home")]])
 
     async def send_key(self, event: Message | CallbackQuery, key_id: int) -> None:
@@ -434,83 +391,11 @@ class TelegramUI:
         await self.key_wizard.start(event, state)
 
     async def start_selection(self, event, state: FSMContext, name: str, key_id: int | None = None,
-                              room_ids: list[int] | None = None, protocols: list[str] | None = None) -> None:
-        await self.key_wizard.start(event, state, name, key_id, room_ids, protocols)
+                              room_ids: list[int] | None = None) -> None:
+        await self.key_wizard.start(event, state, name, key_id, room_ids)
 
     async def save_selection(self, event, state: FSMContext, data: dict) -> None:
         await self.key_wizard.save(event, state, data)
-
-    async def ask_server_host(self, event: Message | CallbackQuery, state: FSMContext, selection: dict | None = None) -> None:
-        candidate = await self.service.suggest_public_host()
-        token = await self.begin(state, ServerSetup.host, selection=selection, candidate=candidate)
-        host = self.service.direct_settings()["host"]
-        previous = (f"\nТекущий адрес: <code>{escape(host)}</code>\n"
-                    "Смена адреса затронет все прямые подключения; файлы ключей потребуется скачать заново.") if host else ""
-        rows = [[button(f"📍 Использовать {candidate}", "host_use", token=token)]] if candidate else []
-        rows.append([button("← Назад", "setup_back", token=token), button("Отмена", "cancel", token=token)])
-        await render(event, "🌐 <b>Публичный адрес сервера</b>\n\n"
-                     "Пришлите IP вашего VDS или доменное имя без https:// и порта. Он попадёт в ссылки подключения. "
-                     "Для Hysteria2 бот выпустит сертификат на этот адрес." + previous,
-                     rows)
-
-    async def server_host(self, event: Message, state: FSMContext) -> None:
-        await self.finish_server_host(event, state, event.text)
-
-    async def suggested_host_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
-        data = await self.wizard(state, callback_data.token, ServerSetup.host)
-        await self.finish_server_host(event, state, data["candidate"])
-
-    async def finish_server_host(self, event: Message | CallbackQuery, state: FSMContext, host: str) -> None:
-        data = await state.get_data()
-        self.service.configure_direct(normalize_host(host))
-        selection = data.get("selection")
-        if (selection is None or "hysteria2" in selection.get("protocols", [])) and not self.service.direct_settings()["acme_accepted"]:
-            await self.ask_certificate(event, state, selection)
-        elif selection:
-            await self.save_selection(event, state, selection)
-        else:
-            await state.clear()
-            await self.status(event, 0)
-
-    async def ask_certificate(self, event: Message | CallbackQuery, state: FSMContext, selection: dict | None = None) -> None:
-        token = await self.begin(state, ServerSetup.certificate, selection=selection)
-        rows = [[button("✅ Разрешить выпуск", "cert_yes", token=token)]]
-        if selection is None:
-            rows.append([button("Пока только VLESS", "cert_skip", token=token)])
-        rows.append([button("← Назад", "setup_back", token=token), button("Отмена", "cancel", token=token)])
-        await render(event, "🔐 <b>Сертификат Hysteria2</b>\n\n"
-                     "Разрешить боту бесплатно выпустить и автоматически продлевать сертификат Let’s Encrypt? "
-                     "Сертификат будет на публичный IP или домен сервера; покупать домен не обязательно.\n\n"
-                     "Потребуется доступный порт 80/TCP. Бот добавит необходимые правила активного UFW, "
-                     "но firewall провайдера нужно настроить отдельно. Чужой сайт на порту 80 бот не остановит.\n\n"
-                     "Нажимая «Разрешить выпуск», вы соглашаетесь с "
-                     '<a href="https://letsencrypt.org/repository/">условиями Let’s Encrypt</a>.', rows)
-
-    async def certificate_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
-        data = await self.wizard(state, callback_data.token, ServerSetup.certificate)
-        selection = data.get("selection")
-        if callback_data.name == "cert_yes":
-            self.service.configure_direct(self.service.direct_settings()["host"], acme_accepted=True)
-        elif selection is not None:
-            raise ValueError("Для выбранного Hysteria2 нужен сертификат.")
-        if selection:
-            await self.save_selection(event, state, selection)
-        else:
-            await state.clear()
-            await self.status(event, 0)
-
-    async def setup_back(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
-        data = await self.wizard(state, callback_data.token)
-        current = await state.get_state()
-        if current not in (ServerSetup.host.state, ServerSetup.certificate.state):
-            raise ValueError("Кнопка устарела.")
-        if data.get("selection"):
-            await self.key_wizard.resume(event, state, data["selection"])
-        elif current == ServerSetup.certificate.state:
-            await self.ask_server_host(event, state)
-        else:
-            await state.clear()
-            await self.connections(event)
 
     async def server_more(self, event) -> None:
         summary = await self.service.status()
@@ -519,7 +404,7 @@ class TelegramUI:
         text = "\n\n".join(f"<b>{escape(name)}</b>\n{escape(states.get(value, short(value, 350)))}"
                              for name, value in summary.items() if name not in hidden)
         await render(event, "🛠 <b>Состояние служб</b>\n\n" + (text or "Службы пока не настроены."),
-                     [[button("Адрес и сертификат", "direct_setup")], [button("← Сервер", "status")]])
+                     [[button("← Сервер", "status")]])
 
     async def ask_confirmation(self, event: CallbackQuery, state: FSMContext, action: Action, text: str) -> None:
         token = await self.begin(state, Confirmation.waiting, operation=action.name, target=action.target, page=action.page)

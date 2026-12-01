@@ -63,11 +63,6 @@ class OwnerChat:
         for name in ("list_rooms", "list_keys"):
             if not hasattr(service, name):
                 setattr(service, name, list)
-        for name in ("key_protocols", "key_direct_pending"):
-            if not hasattr(service, name):
-                setattr(service, name, lambda key_id: [])
-        if not hasattr(service, "direct_settings"):
-            service.direct_settings = lambda: {"host": "8.8.8.8", "acme_accepted": True}
         if not hasattr(service, "settings"):
             service.settings = SimpleNamespace(bonding=False)
         if not hasattr(service.settings, "bonding"):
@@ -86,7 +81,6 @@ class OwnerChat:
         if section == "Комнаты":
             from lanedeck.telegram_common import PLATFORMS
             await self.click("Подключения")
-            await self.click("MeetPipe")
             rooms = self.service.list_rooms()
             if rooms:
                 await self.click(PLATFORMS[rooms[0].platform])
@@ -167,6 +161,7 @@ def test_only_owner_private_updates_can_download_files():
             list_keys=lambda: [SimpleNamespace(id=1, name="Пользователь", revoked_at=None)],
             key_traffic=lambda key_id: SimpleNamespace(up=0, down=0, today_up=0, today_down=0),
             key_pending=lambda key_id: [],
+            key_rooms=lambda key_id: [],
             subscriptions_archive=lambda: archive,
         )
     )
@@ -218,8 +213,6 @@ def test_key_room_selection_preserves_changes_across_pages():
     async def scenario():
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        await chat.click("MeetPipe")
-        await chat.click("Далее")
         await chat.click("Выбрать отдельные")
         await chat.click("Mamba / Jitsi")
         await chat.click("Выбрать все")
@@ -609,7 +602,7 @@ def test_server_status_is_readable_and_refreshable():
         assert 'Есть подключения' in message.text
         assert 'active' not in message.text
         await chat.click('Обновить')
-        await chat.click('Настройки')
+        await chat.click('Состояние служб')
         assert '🟢 Работает' in list(chat.session.messages.values())[-1].text
         assert '🔴 Ошибка' in list(chat.session.messages.values())[-1].text
 
@@ -644,7 +637,6 @@ def test_old_cancel_button_does_not_cancel_a_new_wizard():
         old_cancel = chat.button('Отмена', old_message)
         await chat.message('/start')
         await chat.click('Подключения')
-        await chat.click('MeetPipe')
         await chat.click('Добавить комнаты')
         new_message = list(chat.session.messages.values())[-1]
         new_choice = chat.button('SaluteJazz', new_message)
@@ -653,60 +645,3 @@ def test_old_cancel_button_does_not_cancel_a_new_wizard():
         assert 'код:пароль' in list(chat.session.messages.values())[-1].text
 
     asyncio.run(scenario())
-
-
-def test_direct_only_key_can_be_created_without_rooms(tmp_path):
-    from lanedeck.models import Settings
-    from lanedeck.service import Service
-    from lanedeck.store import Store
-    store = Store(tmp_path / "bot.db")
-    service = Service(Settings("token", OWNER, bonding=False), store, None)
-    service.configure_direct("8.8.8.8", acme_accepted=True)
-    chat = OwnerChat(service)
-    async def scenario():
-        await chat.open("Ключи")
-        await chat.click("Создать ключ")
-        await chat.click("VLESS")
-        await chat.click("Hysteria2")
-        await chat.click("Далее")
-        await chat.message("Телефон")
-        await chat.click("Создать ключ")
-        keys = service.list_keys()
-        assert len(keys) == 1
-        assert set(service.key_protocols(keys[0].id)) == {"vless", "hysteria2"}
-        message = list(chat.session.messages.values())[-1]
-        assert "Применяется" in message.text or "применяется" in message.text
-        assert not any(isinstance(item, SendDocument) for item in chat.session.requests)
-    try:
-        asyncio.run(scenario())
-    finally:
-        store.close()
-
-
-def test_hysteria_key_creation_collects_host_and_explicit_acme_acceptance(tmp_path):
-    from lanedeck.models import Settings
-    from lanedeck.service import Service
-    from lanedeck.store import Store
-    store = Store(tmp_path / "bot.db")
-    service = Service(Settings("token", OWNER, bonding=False), store, None)
-    chat = OwnerChat(service)
-    async def scenario():
-        await chat.open("Ключи")
-        await chat.click("Создать ключ")
-        await chat.click("Hysteria2")
-        await chat.click("Далее")
-        await chat.message("Телефон")
-        await chat.click("Создать ключ")
-        assert service.list_keys() == []
-        await chat.message("192.168.1.1")
-        assert service.direct_settings()["host"] == ""
-        await chat.message("8.8.8.8")
-        assert not service.direct_settings()["acme_accepted"]
-        assert service.list_keys() == []
-        await chat.click("Разрешить выпуск")
-        assert service.direct_settings()["acme_accepted"]
-        assert len(service.list_keys()) == 1
-    try:
-        asyncio.run(scenario())
-    finally:
-        store.close()

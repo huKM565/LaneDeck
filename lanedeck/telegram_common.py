@@ -41,17 +41,11 @@ class RoomSetup(StatesGroup):
 
 
 class KeySetup(StatesGroup):
-    types = State()
     providers = State()
     details = State()
     rooms = State()
     name = State()
     review = State()
-
-
-class ServerSetup(StatesGroup):
-    host = State()
-    certificate = State()
 
 
 class Confirmation(StatesGroup):

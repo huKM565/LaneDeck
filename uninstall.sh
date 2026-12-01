@@ -126,11 +126,17 @@ for unit in "${units[@]}"; do
 done
 timeout --kill-after=2s 10s systemctl daemon-reload || die "Не удалось обновить состояние systemd. Настройки оставлены на месте."
 
-if [ -z "$root" ] && [ -f "$app_home/app/lanedeck/provision.py" ]; then
+cleanup_module=
+if [ -f "$app_home/app/lanedeck/cleanup.py" ]; then
+    cleanup_module=lanedeck.cleanup
+elif [ -f "$app_home/app/lanedeck/provision.py" ]; then
+    cleanup_module=lanedeck.provision
+fi
+if [ -z "$root" ] && [ -n "$cleanup_module" ]; then
     printf 'Удаляю правила firewall, добавленные LaneDeck...\n'
     cleanup_python="$app_home/venv/bin/python"
     [ -x "$cleanup_python" ] || cleanup_python=python3
-    (cd "$app_home/app" && timeout --kill-after=2s 60s "$cleanup_python" -m lanedeck.provision --cleanup-firewall) \
+    (cd "$app_home/app" && timeout --kill-after=2s 60s "$cleanup_python" -m "$cleanup_module" --cleanup-firewall) \
         || die "Не удалось удалить правила LaneDeck. Файлы оставлены для повторной попытки."
 fi
 

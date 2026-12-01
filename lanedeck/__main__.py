@@ -36,28 +36,14 @@ def bind_owner(config_path: Path):
 
 async def run(settings: Settings, config_path: Path) -> None:
     from aiogram import Bot
-    from aiogram.exceptions import TelegramAPIError
 
     from .telegram import configure_menu, create_dispatcher
 
     store = Store(settings.db_path)
     try:
         service = Service(settings, store, RelayManager(settings))
-        owner = [settings.owner_id]
-        save_owner = bind_owner(config_path)
-
-        def on_bind(owner_id: int) -> None:
-            save_owner(owner_id)
-            owner[0] = owner_id
-
-        dispatcher = create_dispatcher(service, settings.owner_id, on_bind)
+        dispatcher = create_dispatcher(service, settings.owner_id, bind_owner(config_path))
         async with Bot(settings.token).context() as bot, asyncio.TaskGroup() as tasks:
-            async def notify(text: str) -> None:
-                if owner[0]:
-                    with suppress(TelegramAPIError):
-                        await bot.send_message(owner[0], text, parse_mode=None)
-
-            service.notify = notify
             await configure_menu(bot)
             maintainer = tasks.create_task(service.maintain())
             await dispatcher.start_polling(bot, close_bot_session=False)

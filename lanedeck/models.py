@@ -24,24 +24,19 @@ class Settings:
     olcrtc_bin: Path = Path("/usr/local/bin/olcrtc")
     xray_bin: Path = Path("/usr/local/bin/xray")
     bond_uuid: str | None = None
-    direct_dir: Path = Path("/etc/lanedeck/direct")
-    direct_bin: Path = Path("/opt/lanedeck/engines/xray")
-    direct_venv: Path = Path("/opt/lanedeck/certbot")
-    direct_state: Path = Path("/var/lib/lanedeck/acme")
-    vless_port: int = 443
-    hysteria2_port: int = 443
-    reality_target: str = "www.vk.com"
 
     @classmethod
     def load(cls, path: Path) -> "Settings":
         with path.open("rb") as handle:
             data = tomllib.load(handle)
+        for name in ("direct_dir", "direct_bin", "direct_venv", "direct_state",
+                     "vless_port", "hysteria2_port", "reality_target"):
+            data.pop(name, None)
         if "jitsi" in data:
             if not isinstance(data["jitsi"], list) or not all(isinstance(url, str) for url in data["jitsi"]):
                 raise ValueError("jitsi должен быть списком адресов.")
             data["jitsi"] = tuple(data["jitsi"])
-        for name in ("db_path", "rooms_dir", "unit_dir", "olcrtc_bin", "xray_bin",
-                     "direct_dir", "direct_bin", "direct_venv", "direct_state"):
+        for name in ("db_path", "rooms_dir", "unit_dir", "olcrtc_bin", "xray_bin"):
             if name in data:
                 data[name] = Path(data[name])
         settings = cls(**data)
@@ -57,11 +52,6 @@ class Settings:
             raise ValueError("Интервал и число одновременных опросов должны быть положительными.")
         if settings.bonding:
             UUID(settings.bond_uuid or "")
-        for port in (settings.vless_port, settings.hysteria2_port):
-            if type(port) is not int or not 1 <= port <= 65535:
-                raise ValueError("Порт прямого подключения должен быть от 1 до 65535.")
-        if not isinstance(settings.reality_target, str) or not settings.reality_target.strip():
-            raise ValueError("Укажите доменное имя reality_target.")
         return settings
 
 
@@ -95,18 +85,6 @@ class AccessKey:
     @property
     def tag(self) -> str:
         return key_tag(self.secret)
-
-
-@dataclass(frozen=True, slots=True)
-class DirectAccess:
-    key_id: int
-    protocol: str
-    credential: str
-    enabled: bool = True
-
-    @property
-    def email(self) -> str:
-        return f"key-{self.key_id}@lanedeck.invalid"
 
 
 @dataclass(frozen=True, slots=True)

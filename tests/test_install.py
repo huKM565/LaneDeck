@@ -67,6 +67,7 @@ class InstallerTest(unittest.TestCase):
         self.write_stub("apt-get", 'echo "unexpected apt-get invocation" >&2\nexit 1')
         self.write_stub(
             "timeout",
+            'if [ "$1" = --kill-after=2s ]; then shift 2; exec "$@"; fi\n'
             'case "${2##*/}" in\n'
             'olcrtc) test "$3" = -version && echo "olcrtc test" ;;\n'
             'xray) case "$3" in version) echo "Xray test" ;; run) test "$4" = -test && test "$5" = -config && test -s "$6" ;; *) exit 1 ;; esac ;;\n'
@@ -141,6 +142,40 @@ class InstallerTest(unittest.TestCase):
         self.assertTrue((self.root / "etc/systemd/system/olcrtc-xray.service").is_file())
         self.assertEqual(self.commands.read_text().splitlines(), ["daemon-reload", "enable --now lanedeck.service", "is-active --quiet lanedeck.service"])
         self.assertEqual(self.telegram.read_text().splitlines(), ["getMe", "sendMessage"])
+
+    def test_upgrade_retires_only_old_public_protocol_units(self):
+        self.fresh("--no-bonding")
+        units = self.root / "etc/systemd/system"
+        retired = ("lanedeck-vless.service", "lanedeck-hysteria2.service",
+                   "lanedeck-cert-renew.timer", "lanedeck-cert-renew.service")
+        for unit in retired:
+            (units / unit).write_text("[Service]\n")
+        foreign = units / "other-xray.service"
+        foreign.write_text("[Service]\n")
+        self.commands.write_text("")
+        self.install("--upgrade", "--olcrtc-bin", str(self.engine))
+        commands = self.commands.read_text().splitlines()
+        for unit in retired:
+            self.assertIn(f"stop {unit}", commands)
+            self.assertIn(f"disable {unit}", commands)
+            self.assertFalse((units / unit).exists())
+        self.assertTrue(foreign.exists())
+        self.assertFalse(any("other-xray" in command or "olcrtc-xray" in command for command in commands))
+
+    def test_failed_public_service_stop_aborts_upgrade_and_keeps_its_configuration(self):
+        self.fresh("--no-bonding")
+        unit = self.root / "etc/systemd/system/lanedeck-vless.service"
+        unit.write_text("[Service]\n")
+        config = self.root / "etc/lanedeck/direct/vless.json"
+        config.parent.mkdir()
+        config.write_text('{"old":"configuration"}')
+        self.write_stub("systemctl", 'printf "%s\\n" "$*" >> "$INSTALL_COMMANDS"\n'
+                        'test "$*" != "stop lanedeck-vless.service"')
+        self.commands.write_text("")
+        self.install("--upgrade", "--olcrtc-bin", str(self.engine), success=False)
+        self.assertTrue(unit.exists())
+        self.assertEqual(config.read_text(), '{"old":"configuration"}')
+        self.assertNotIn("restart lanedeck.service", self.commands.read_text())
 
     def test_existing_bonding_files_reuse_their_uuid(self):
         bond_dir = self.root / "etc/olcrtc"
