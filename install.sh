@@ -342,7 +342,12 @@ if [ -n "$olcrtc_url$xray_url" ] && ! command -v curl >/dev/null; then
     apt_install curl || die "Не удалось установить curl."
 fi
 
-stage=$(mktemp -d "$run_dir/stage.XXXXXX")
+stage_parent=$run_dir
+if findmnt -T "$stage_parent" -no OPTS-VALUE 2>/dev/null | grep -qE '\bnoexec\b'; then
+    stage_parent=/var/tmp/lanedeck
+    install -d -m 0700 "$stage_parent"
+fi
+stage=$(mktemp -d "$stage_parent/stage.XXXXXX")
 release=
 release_active=false
 
