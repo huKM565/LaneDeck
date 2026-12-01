@@ -162,13 +162,17 @@ class TelegramUI:
         elif name == "keys_tools":
             await render(event, "🔑 <b>Управление ключами</b>", [
                 [button("Отозванные ключи", "revoked")],
-                [button("📦 Скачать все файлы (ZIP)", "archive")], [button("← Назад", "keys")]])
+                [button("📦 Скачать все файлы (ZIP)", "archive")],
+                [button("📄 Все ключи одним файлом", "bundle")],
+                [button("← Назад", "keys")]])
         elif name == "status":
             await self.status(event, page)
         elif name == "server_more":
             await self.server_more(event)
         elif name == "archive":
             await self.send_file(event, self.service.subscriptions_archive(), "lanedeck-subscriptions.zip")
+        elif name == "bundle":
+            await self.send_file(event, self.service.subscriptions_bundle(), "lanedeck-all-keys.txt")
         elif name == "room_add":
             await self.start_room_wizard(event, state, platform_hint=self._platform_by_target(target))
         elif name == "key_new":

@@ -156,6 +156,22 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.service.subscriptions_archive()
 
+    async def test_bundle_merges_every_ready_key_into_one_file(self):
+        room = await self.service.create_room("Комната", "jitsi", "https://meet.example/one")
+        first = await self.service.create_key("Первый", [room.id])
+        second = await self.service.create_key("Второй", [room.id])
+        await self.service.revoke_key(second.id)
+
+        bundle = self.service.subscriptions_bundle().decode()
+        self.assertIn("olcrtc://jitsi", bundle)
+        self.assertIn(f"#{first.secret}", bundle)
+        self.assertNotIn(f"#{second.secret}", bundle)
+        self.assertIn("#name: Первый", bundle)
+
+    async def test_bundle_requires_ready_subscriptions(self):
+        with self.assertRaises(ValueError):
+            self.service.subscriptions_bundle()
+
 
 class MemoryWarningTest(unittest.TestCase):
     def test_low_available_memory_warns_with_the_free_amount(self):

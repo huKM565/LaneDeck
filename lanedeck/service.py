@@ -297,6 +297,16 @@ class Service:
                 raise ValueError("Готовых подписок пока нет.")
         return output.getvalue()
 
+    def subscriptions_bundle(self) -> bytes:
+        parts = []
+        for key in self.list_keys():
+            if key.revoked_at is not None or self.key_pending(key.id) or not self.key_rooms(key.id):
+                continue
+            parts.append(self.key_subscription(key.id))
+        if not parts:
+            raise ValueError("Готовых подписок пока нет.")
+        return b"\n".join(parts)
+
 
 def combine_traffic(first: Traffic, second: Traffic) -> Traffic:
     return Traffic(first.up + second.up, first.down + second.down,
