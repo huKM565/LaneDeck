@@ -18,9 +18,9 @@ def test_new_key_goes_straight_to_rooms_and_cannot_offer_public_protocols(tmp_pa
         await chat.click("Создать ключ")
         message = list(chat.session.messages.values())[-1]
         labels = " ".join(button.text for row in message.reply_markup.inline_keyboard for button in row)
-        assert "Mamba / Jitsi" in labels
+        assert "Jitsi" in labels
         assert "VLESS" not in labels and "Hysteria2" not in labels
-        await chat.click("Mamba / Jitsi")
+        await chat.click("Jitsi")
         await chat.click("Далее")
         await chat.message("Телефон")
         await chat.click("Создать ключ")

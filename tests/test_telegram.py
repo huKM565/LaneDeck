@@ -210,7 +210,7 @@ def test_key_room_selection_preserves_changes_across_pages():
         await chat.open("Ключи")
         await chat.click("Создать ключ")
         await chat.click("Выбрать отдельные")
-        await chat.click("Mamba / Jitsi")
+        await chat.click("Jitsi")
         await chat.click("Выбрать все")
         await chat.click("Следующая")
         second_page = list(chat.session.messages.values())[-1]
@@ -255,10 +255,8 @@ def test_room_wizard_uses_configured_jitsi_instance_and_default_name():
     async def scenario():
         await chat.open("Комнаты")
         await chat.click("Добавить комнаты")
-        await chat.click("Mamba")
+        await chat.click("Meet11")
         await chat.message("2")
-        await chat.click("Следующая")
-        await chat.click("meet11.example")
         await chat.click("Имя по умолчанию")
         assert created == []
         await chat.click("Создать комнаты")
@@ -283,7 +281,7 @@ def test_room_batch_creates_named_rooms_for_jitsi():
     async def scenario():
         await chat.open("Комнаты")
         await chat.click("Добавить комнаты")
-        await chat.click("Mamba / Jitsi")
+        await chat.click("Jitsi")
         await chat.message("3")
         await chat.message("Пачка")
         await chat.click("Создать комнаты")
@@ -489,7 +487,7 @@ def test_room_count_can_be_chosen_with_buttons_and_stale_choices_are_rejected():
     async def scenario():
         await chat.open('Комнаты')
         await chat.click('Добавить комнаты')
-        await chat.click('Mamba / Jitsi')
+        await chat.click('Jitsi')
         count_message = list(chat.session.messages.values())[-1]
         four = chat.button('4', count_message)
         await chat.callback(four, message=count_message)
@@ -591,12 +589,12 @@ def test_server_status_is_readable_and_refreshable():
 def test_room_count_callback_enforces_limit():
     from lanedeck.telegram import Action
 
-    chat = OwnerChat(SimpleNamespace())
+    chat = OwnerChat(SimpleNamespace(settings=SimpleNamespace(jitsi=["https://meet.example"])))
 
     async def scenario():
         await chat.open('Комнаты')
         await chat.click('Добавить комнаты')
-        await chat.click('Mamba / Jitsi')
+        await chat.click('Jitsi')
         message = list(chat.session.messages.values())[-1]
         choice = Action.unpack(chat.button('4', message))
         choice.target = 21

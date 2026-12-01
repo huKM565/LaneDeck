@@ -29,6 +29,7 @@ from .telegram_common import (
     COMMANDS,
     PLATFORMS,
     PLATFORM_SHORT,
+    instance_tag,
     Action,
     KeySetup,
     RoomRename,
@@ -183,6 +184,12 @@ class TelegramUI:
             [button("📊 Сервер", "status")],
         ])
 
+    def room_place(self, room: Room) -> str:
+        base = PLATFORMS.get(room.platform, room.platform)
+        if room.platform == "jitsi":
+            return f"{instance_tag(room.room_ref)} · {base}"
+        return base
+
     @staticmethod
     def room_label(room: Room) -> str:
         if re.fullmatch(r"Встреча [0-9a-f]{6}(?:-\d+)?", room.name):
@@ -211,7 +218,7 @@ class TelegramUI:
         target = self._filter_target(platform)
         rows = []
         for room in current:
-            place = PLATFORM_SHORT.get(room.platform, room.platform)
+            place = instance_tag(room.room_ref) if room.platform == "jitsi" else PLATFORM_SHORT.get(room.platform, room.platform)
             if picking:
                 rows.append([button(f"{'☑️' if room.id in picked else '▫️'} {place} · {self.room_label(room)}", "pick", room.id, page)])
             else:
@@ -239,7 +246,7 @@ class TelegramUI:
         traffic = self.service.room_traffic(room.id)
         lines = [
             f"🎥 <b>{escape(self.room_label(room))}</b>",
-            f"{room_state(room)}\n📍 {escape(PLATFORMS.get(room.platform, room.platform))}",
+            f"{room_state(room)}\n📍 {escape(self.room_place(room))}",
             f"Сегодня · UTC\n{traffic_line(traffic, today=True)}",
             f"Всего\n{traffic_line(traffic)}",
         ]
@@ -405,7 +412,7 @@ class TelegramUI:
 
     async def key_details(self, event, key_id: int, page: int) -> None:
         rooms, page, pages = paginate(self.service.key_rooms(key_id), page)
-        lines = [f"<b>{escape(self.room_label(room))}</b> · {escape(PLATFORMS[room.platform])}\n"
+        lines = [f"<b>{escape(self.room_label(room))}</b> · {escape(self.room_place(room))}\n"
                  f"{traffic_line(self.service.key_traffic(key_id, room.id))}" for room in rooms]
         rows = [navigation("key_details", page, pages, key_id), [button("← К ключу", "key", key_id)]]
         await render(event, "🎥 <b>Комнаты ключа</b>\n\n" + ("\n\n".join(lines) or "Комнаты не выбраны."), rows)

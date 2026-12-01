@@ -1,5 +1,6 @@
 """Shared Telegram widgets and conversation states."""
 from collections.abc import Sequence
+from urllib.parse import urlsplit
 from typing import TypeVar
 
 from aiogram.exceptions import TelegramBadRequest
@@ -17,8 +18,8 @@ from .models import Room, Traffic
 from .service import human_bytes
 
 PAGE_SIZE = 6
-PLATFORMS = {"jitsi": "Mamba / Jitsi", "vkcalls": "VK Calls"}
-PLATFORM_SHORT = {"jitsi": "Mamba", "vkcalls": "VK"}
+PLATFORMS = {"jitsi": "Jitsi", "vkcalls": "VK Calls"}
+PLATFORM_SHORT = {"jitsi": "Jitsi", "vkcalls": "VK"}
 COMMANDS = ("start", "rooms", "help", "cancel")
 Item = TypeVar("Item")
 
@@ -33,7 +34,6 @@ class Action(CallbackData, prefix="ld"):
 class RoomSetup(StatesGroup):
     platform = State()
     count = State()
-    instance = State()
     vk_link = State()
     name = State()
     review = State()
@@ -130,3 +130,17 @@ async def render(event: Message | CallbackQuery, text: str, rows: list[list[Inli
             if "message to edit not found" not in reason and "message can't be edited" not in reason:
                 raise
     await message.answer(text, **options)
+
+
+def instance_tag(reference: str) -> str:
+    try:
+        host = urlsplit(reference).hostname or ""
+    except ValueError:
+        return "Jitsi"
+    for prefix in ("meet.", "jitsi.", "conf.", "web."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    parts = host.split(".")
+    if len(parts) > 1:
+        parts = parts[:-1]
+    return (parts[0].title() if parts and parts[0] else "Jitsi")

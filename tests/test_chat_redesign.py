@@ -43,14 +43,14 @@ def test_key_group_selection_survives_back_navigation(service):
         rooms = await add_rooms(service)
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        assert "Mamba / Jitsi" in " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
+        assert "Jitsi" in " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
         assert "jitsi room" not in last(chat).text
-        await chat.click("Mamba / Jitsi")
+        await chat.click("Jitsi")
         await chat.click("Далее")
         await chat.message("Смешанный")
         await chat.click("Назад")
         await chat.click("Назад")
-        assert any(button.text.startswith("✅") and "Mamba" in button.text
+        assert any(button.text.startswith("✅") and "Jitsi" in button.text
                    for row in last(chat).reply_markup.inline_keyboard for button in row)
         await chat.click("Далее")
         await chat.click("Создать ключ")
@@ -117,8 +117,8 @@ def test_room_creation_starts_with_platform_and_waits_for_confirmation(service):
     async def scenario():
         await chat.open("Комнаты")
         await chat.click("Добавить комнаты")
-        assert chat.button("Mamba / Jitsi", last(chat))
-        await chat.click("Mamba / Jitsi")
+        assert chat.button("Jitsi", last(chat))
+        await chat.click("Jitsi")
         await chat.click("4")
         await chat.message("Пачка")
         assert service.list_rooms() == []
@@ -133,7 +133,7 @@ def test_room_can_be_added_inside_key_creation_without_losing_the_key_draft(serv
         await chat.open("Ключи")
         await chat.click("Создать ключ")
         await chat.click("Добавить комнаты")
-        await chat.click("Mamba / Jitsi")
+        await chat.click("Jitsi")
         await chat.click("1")
         await chat.click("Имя по умолчанию")
         await chat.click("Создать комнаты")
@@ -152,7 +152,7 @@ def test_returning_to_groups_recovers_if_a_selected_room_was_deleted(service):
         rooms = await add_rooms(service)
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        await chat.click("Mamba / Jitsi")
+        await chat.click("Jitsi")
         await chat.click("Далее")
         await chat.message("Телефон")
         review = last(chat)
@@ -288,5 +288,5 @@ def test_room_list_labels_show_the_platform(service):
         await add_rooms(service)
         await chat.open("Комнаты")
         labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
-        assert "Mamba · jitsi room 1" in labels and "VK · vkcalls room 1" in labels
+        assert "Example · jitsi room 1" in labels and "VK · vkcalls room 1" in labels
     asyncio.run(scenario())
