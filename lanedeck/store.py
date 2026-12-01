@@ -165,6 +165,12 @@ class Store:
         with self.db:
             self.db.execute("UPDATE rooms SET last_link = ?, last_error = ? WHERE id = ?", (link, error, room_id))
 
+    def rename_room(self, room_id: int, name: str) -> Room:
+        self.room(room_id)
+        with self.db:
+            self.db.execute("UPDATE rooms SET name = ? WHERE id = ?", (name, room_id))
+        return self.room(room_id)
+
     def keys(self) -> list[AccessKey]:
         return [AccessKey(**row) for row in self.db.execute("SELECT * FROM access_keys ORDER BY id")]
 

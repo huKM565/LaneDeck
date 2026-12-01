@@ -79,11 +79,7 @@ class OwnerChat:
     async def open(self, section):
         await self.message("/start")
         if section == "Комнаты":
-            from lanedeck.telegram_common import PLATFORMS
-            await self.click("Подключения")
-            rooms = self.service.list_rooms()
-            if rooms:
-                await self.click(PLATFORMS[rooms[0].platform])
+            await self.click("Комнаты")
         else:
             await self.click(section)
 
@@ -98,8 +94,8 @@ class OwnerChat:
             },
         )
 
-    async def click(self, label):
-        message = list(self.session.messages.values())[-1]
+    async def click(self, label, message=None):
+        message = message or list(self.session.messages.values())[-1]
         await self.callback(self.button(label, message), message=message)
 
     @staticmethod
@@ -475,7 +471,7 @@ def test_home_has_three_main_buttons_without_a_command_wall():
         await chat.message('/start')
         message = list(chat.session.messages.values())[-1]
         actions = [Action.unpack(button.callback_data).name for row in message.reply_markup.inline_keyboard for button in row]
-        assert actions == ['keys', 'connections', 'status']
+        assert actions == ['keys', 'rooms', 'status']
         assert '/master' not in message.text
         assert '/room_add' not in message.text
         assert 'LaneDeck' in message.text
@@ -556,7 +552,7 @@ def test_room_names_are_escaped_in_formatted_cards():
     asyncio.run(scenario())
 
 
-def test_telegram_command_menu_only_has_start_help_and_cancel():
+def test_telegram_command_menu_lists_main_sections():
     from aiogram.methods import SetMyCommands
 
     from lanedeck.telegram import configure_menu
@@ -566,7 +562,7 @@ def test_telegram_command_menu_only_has_start_help_and_cancel():
     async def scenario():
         await configure_menu(chat.bot)
         request = next(method for method in chat.session.requests if isinstance(method, SetMyCommands))
-        assert [command.command for command in request.commands] == ['start', 'help', 'cancel']
+        assert [command.command for command in request.commands] == ['start', 'rooms', 'help', 'cancel']
 
     asyncio.run(scenario())
 
@@ -636,7 +632,7 @@ def test_old_cancel_button_does_not_cancel_a_new_wizard():
         old_message = list(chat.session.messages.values())[-1]
         old_cancel = chat.button('Отмена', old_message)
         await chat.message('/start')
-        await chat.click('Подключения')
+        await chat.click('Комнаты')
         await chat.click('Добавить комнаты')
         new_message = list(chat.session.messages.values())[-1]
         new_choice = chat.button('SaluteJazz', new_message)

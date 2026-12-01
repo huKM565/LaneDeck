@@ -18,7 +18,8 @@ from .service import human_bytes
 
 PAGE_SIZE = 6
 PLATFORMS = {"jitsi": "Mamba / Jitsi", "vkcalls": "VK Calls", "salutejazz": "SaluteJazz"}
-COMMANDS = ("start", "help", "cancel")
+PLATFORM_SHORT = {"jitsi": "Jitsi", "vkcalls": "VK", "salutejazz": "SaluteJazz"}
+COMMANDS = ("start", "rooms", "help", "cancel")
 Item = TypeVar("Item")
 
 
@@ -40,16 +41,16 @@ class RoomSetup(StatesGroup):
     creating = State()
 
 
+class RoomRename(StatesGroup):
+    waiting = State()
+
+
 class KeySetup(StatesGroup):
     providers = State()
     details = State()
     rooms = State()
     name = State()
     review = State()
-
-
-class Confirmation(StatesGroup):
-    waiting = State()
 
 
 def clamp_bytes(value: str, limit: int) -> str:

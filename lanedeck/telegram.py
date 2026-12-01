@@ -1,5 +1,7 @@
+import asyncio
 import logging
 import re
+import time
 from collections import Counter
 from contextlib import suppress
 from html import escape
@@ -25,9 +27,10 @@ from .service import Service
 from .telegram_common import (
     COMMANDS,
     PLATFORMS,
+    PLATFORM_SHORT,
     Action,
-    Confirmation,
     KeySetup,
+    RoomRename,
     RoomSetup,
     button,
     navigation,
@@ -97,6 +100,7 @@ class TelegramUI:
         self.router.message.register(self.bind_owner, unbound)
         self.router.message.register(self.command, Command(*COMMANDS))
         plain_text = F.text & ~F.text.startswith("/")
+        self.router.message.register(self.rename_input, RoomRename.waiting, plain_text)
         self.router.message.register(self.room_wizard.name_input, RoomSetup.name, plain_text)
         self.router.message.register(self.room_wizard.count_input, RoomSetup.count, plain_text)
         self.router.message.register(self.room_wizard.vk_input, RoomSetup.vk_link, plain_text)
@@ -106,11 +110,10 @@ class TelegramUI:
 
         actions = {
             self.main_action: ("home", "rooms", "keys", "revoked", "keys_tools", "status", "server_more", "archive", "room_add", "key_new"),
-            self.connection_action: ("connections", "platforms", "platform_rooms"),
-            self.room_action: ("room", "room_more", "check", "start", "stop", "delete"),
+            self.room_action: ("room", "check", "start", "stop", "delete", "rooms_page", "room_filter", "pick",
+                               "batch_start", "batch_stop", "batch_delete", "batch_rename", "rename_cancel"),
             self.key_action: ("key", "key_more", "key_details", "key_retry", "download", "edit", "revoke"),
             self.confirm_action: ("confirm", "discard"),
-            self.cancel: ("cancel",),
             self.idle: ("idle",),
         }
         for handler, names in actions.items():
@@ -126,12 +129,14 @@ class TelegramUI:
         await state.clear()
         if command.command == "help":
             await render(event, "❔ <b>Как пользоваться LaneDeck</b>\n\n"
-                         "1. Добавьте комнаты MeetPipe в разделе «Подключения».\n"
+                         "1. Добавьте комнаты в разделе «Комнаты».\n"
                          "2. В «Ключах» выберите площадки или отдельные комнаты.\n"
                          "3. Задайте имя, проверьте итог и нажмите «Создать ключ».\n"
                          "4. Получите файл подключения в карточке ключа и импортируйте его в MultiLane.\n\n"
                          "📊 В разделе «Сервер» — состояние служб и трафик.\n"
                          "Все действия доступны кнопками ниже.", [[button("🏠 Меню", "home")]])
+        elif command.command == "rooms":
+            await self.rooms(event, 0, None, state)
         else:
             await self.home(event)
 
@@ -148,7 +153,7 @@ class TelegramUI:
         if name == "home":
             await self.home(event)
         elif name == "rooms":
-            await self.platforms(event)
+            await self.rooms(event, 0, None, state)
         elif name in ("keys", "revoked"):
             await self.keys(event, name, page)
         elif name == "keys_tools":
@@ -173,7 +178,7 @@ class TelegramUI:
                 "Выдайте доступ или настройте подключения сервера.")
         await render(event, text, [
             [button("🔑 Ключи", "keys")],
-            [button("🌐 Подключения", "connections")],
+            [button("🎥 Комнаты", "rooms")],
             [button("📊 Сервер", "status")],
         ])
 
@@ -183,47 +188,44 @@ class TelegramUI:
             return f"Комната #{room.id}"
         return short(room.name, 60)
 
-    async def connection_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
-        await state.clear()
-        action = callback_data.name
-        if action == "connections":
-            await self.connections(event)
-        elif action == "platforms":
-            await self.platforms(event)
-        elif action == "platform_rooms":
-            if not 1 <= callback_data.target <= len(PLATFORMS):
-                raise ValueError("Площадка недоступна.")
-            await self.rooms(event, callback_data.page, list(PLATFORMS)[callback_data.target - 1])
+    @staticmethod
+    def _filter_target(platform: str | None) -> int:
+        return list(PLATFORMS).index(platform) + 1 if platform in PLATFORMS else 0
 
-    async def connections(self, event) -> None:
-        await self.platforms(event)
+    async def _picked(self, state: FSMContext) -> set[int]:
+        return set((await state.get_data()).get("picked", []))
 
-    async def platforms(self, event) -> None:
+    async def _set_picked(self, state: FSMContext, picked: set[int]) -> None:
+        await state.update_data(picked=sorted(picked))
+
+    async def rooms(self, event: Message | CallbackQuery, page: int, platform: str | None = None, state: FSMContext | None = None) -> None:
         rooms = self.service.list_rooms()
-        rows = []
-        for index, (platform, label) in enumerate(PLATFORMS.items(), 1):
-            group = [room for room in rooms if room.platform == platform]
-            if group:
-                online = sum(room.running and room.last_link == "up" for room in group)
-                rows.append([button(f"{label} · {online}/{len(group)} онлайн", "platform_rooms", index)])
-        rows += [[button("➕ Добавить комнаты", "room_add")], [button("← Главное меню", "home")]]
-        await render(event, "🎥 <b>Площадки MeetPipe</b>\n\n" + ("Выберите площадку." if rooms else "Комнат пока нет. Добавьте первую площадку."), rows)
-
-    async def rooms(self, event: Message | CallbackQuery, page: int, platform: str | None = None) -> None:
-        if platform is None:
-            await self.platforms(event)
-            return
-        group = [room for room in self.service.list_rooms() if room.platform == platform]
-        rooms, page, pages = paginate(group, page)
-        target = list(PLATFORMS).index(platform) + 1
-        rows = [
-            [button(f"{room_state(room).split()[0]} {self.room_label(room)}", "room", room.id, page)]
-            for room in rooms
-        ]
-        rows += [navigation("platform_rooms", page, pages, target), [button("➕ Добавить комнаты", "room_add")],
-                 [button("← Назад", "platforms")]]
-        text = f"🎥 <b>{escape(PLATFORMS[platform])}</b>\n\nВыберите комнату для управления."
-        await render(event, text, rows)
+        if platform not in (None, *PLATFORMS):
+            raise ValueError("Площадка недоступна.")
+        groups = [room for room in rooms if platform is None or room.platform == platform]
+        current, page, pages = paginate(groups, page)
+        picked = await self._picked(state)
+        picked &= {room.id for room in rooms}
+        target = self._filter_target(platform)
+        rows = [[button(f"{room_state(room).split()[0]} {self.room_label(room)}", "room", room.id, page),
+                 button("☑️" if room.id in picked else "⬜️", "pick", room.id, page)] for room in current]
+        rows.append(navigation("rooms_page", page, pages, target))
+        await state.update_data(rooms_view=self._filter_target(platform))
+        filters = [button(("✳️ " if platform is None else "") + f"Все · {len(rooms)}", "room_filter", 0)]
+        filters += [button((("✳️ " if platform == key else "") + f"{PLATFORM_SHORT[key]} · "
+                            f"{sum(room.platform == key for room in rooms)}"), "room_filter", index + 1)
+                    for index, key in enumerate(PLATFORMS)]
+        rows.append(filters)
+        if picked:
+            batch = [button(f"▶️ {len(picked)}", "batch_start", target),
+                     button(f"⏸ {len(picked)}", "batch_stop", target),
+                     button(f"🗑 {len(picked)}", "batch_delete", target)]
+            if len(picked) == 1:
+                batch.append(button("✏️ Переименовать", "batch_rename", target))
+            rows.append(batch)
+        rows.append([button("➕ Добавить комнаты", "room_add"), button("← Главное меню", "home")])
+        body = "Выберите комнату, отметьте ☑️ — появятся действия для пачки." if rooms else "Комнат пока нет. Добавьте первую."
+        await render(event, f"🎥 <b>Комнаты</b>\n\n{body}", rows)
 
     async def room_card(self, event: Message | CallbackQuery, room: Room, page: int = 0) -> None:
         traffic = self.service.room_traffic(room.id)
@@ -236,25 +238,43 @@ class TelegramUI:
         if room.last_error:
             lines.append(f"⚠️ {escape(short(room.last_error, 700))}")
         target = list(PLATFORMS).index(room.platform) + 1
-        rows = [[button("← К комнатам", "platform_rooms", target, page)]]
+        rows = [[button("← К комнатам", "room_filter", target, page)]]
         if not room.deleted:
             label, action = ("⏸ Остановить", "stop") if room.running else ("▶️ Запустить", "start")
             rows[:0] = [
                 [button(label, action, room.id, page), button("Обновить", "check", room.id, page)],
-                [button("Ещё", "room_more", room.id, page)],
+                [button("🗑 Удалить комнату", "delete", room.id, page)],
             ]
         await render(event, "\n\n".join(lines), rows)
 
     async def room_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
-        await state.clear()
         action = callback_data.name
+        if action in ("room_filter", "rooms_page"):
+            await self.rooms(event, callback_data.page, self._platform_by_target(callback_data.target), state)
+            return
+        if action == "pick":
+            room = self.service.get_room(callback_data.target)
+            if room.deleted:
+                raise ValueError("Комната уже удалена.")
+            picked = await self._picked(state)
+            picked &= {item.id for item in self.service.list_rooms()}
+            picked ^= {room.id}
+            await self._set_picked(state, picked)
+            await self.rooms(event, callback_data.page, self._platform_by_target((await state.get_data()).get("rooms_view", 0)), state)
+            return
+        if action in ("batch_start", "batch_stop", "batch_delete", "batch_rename"):
+            await self.room_batch(event, state, action, callback_data.target, callback_data.page)
+            return
+        if action == "rename_cancel":
+            await state.clear()
+            await self.rooms(event, 0, None, state)
+            return
+        picked = await self._picked(state)
+        await state.clear()
+        await self._set_picked(state, picked)
         room = self.service.get_room(callback_data.target)
         if action == "room":
             await self.room_card(event, room, callback_data.page)
-        elif action == "room_more":
-            await render(event, f"🎥 <b>{escape(self.room_label(room))}</b>\n\nДополнительные действия",
-                         [[button("🗑 Удалить комнату", "delete", room.id, callback_data.page)],
-                          [button("← К комнате", "room", room.id, callback_data.page)]])
         elif action == "check":
             room = await self.service.check_room(room.id)
             await self.room_card(event, room, callback_data.page)
@@ -265,7 +285,49 @@ class TelegramUI:
             await self.room_card(event, room, callback_data.page)
         elif action == "delete" and not room.deleted:
             text = f"🗑 <b>Удалить комнату «{escape(self.room_label(room))}»?</b>\n\nОна исчезнет из подписок всех ключей."
-            await self.ask_confirmation(event, state, callback_data, text)
+            await self.ask_confirmation(event, text, "delete", target=room.id, page=callback_data.page)
+
+    @staticmethod
+    def _platform_by_target(target: int) -> str | None:
+        return list(PLATFORMS)[target - 1] if 1 <= target <= len(PLATFORMS) else None
+
+    async def room_batch(self, event: CallbackQuery, state: FSMContext, action: str, target: int, page: int) -> None:
+        picked = await self._picked(state)
+        rooms = [room for room in self.service.list_rooms() if room.id in picked]
+        if not rooms:
+            raise ValueError("Сначала отметьте комнаты — ⬜️ слева от названия.")
+        platform = self._platform_by_target(target)
+        if action == "batch_rename":
+            if len(rooms) != 1:
+                raise ValueError("Переименовать можно одну отмеченную комнату.")
+            await state.set_state(RoomRename.waiting)
+            await state.update_data(rename_id=rooms[0].id)
+            await render(event, f"✏️ <b>Новое имя комнаты</b>\n\n«{escape(self.room_label(rooms[0]))}» — пришли новое имя сообщением.",
+                         [[button("↩️ Отмена", "rename_cancel")]])
+            return
+        if action == "batch_delete":
+            names = ", ".join(self.room_label(room) for room in rooms)
+            await self.ask_confirmation(event, f"🗑 <b>Удалить {len(rooms)} комнат?</b>\n\n{escape(short(names, 500))}",
+                                        "batch_delete", extra=[room.id for room in rooms])
+            return
+        running = action == "batch_start"
+        changed = 0
+        for room in rooms:
+            if room.running != running:
+                await self.service.change_room_state(room.id, running=running)
+                changed += 1
+        await self.rooms(event, page, platform, state)
+        await origin_message(event).answer(
+            ("▶️ Запущено" if running else "⏸ Остановлено") + (f"комнат: {changed}." if changed else " — комнаты уже в нужном состоянии."),
+            parse_mode=None,
+        )
+
+    async def rename_input(self, event: Message, state: FSMContext) -> None:
+        data = await state.get_data()
+        room = self.service.rename_room(data.get("rename_id", 0), event.text)
+        await state.clear()
+        await origin_message(event).answer(f"✏️ Комната переименована в «{escape(self.room_label(room))}».", parse_mode=None)
+        await self.room_card(event, room)
 
     async def keys(self, event, view: str, page: int) -> None:
         all_keys = self.service.list_keys()
@@ -357,7 +419,7 @@ class TelegramUI:
             else:
                 text = (f"🚫 <b>Отозвать ключ «{escape(short(key.name, 140))}»?</b>\n\n"
                         "Этот ключ больше не сможет подключаться к серверу. Отменить отзыв нельзя.")
-                await self.ask_confirmation(event, state, callback_data, text)
+                await self.ask_confirmation(event, text, "revoke", target=key.id)
 
     async def status(self, event: Message | CallbackQuery, page: int) -> None:
         summary = await self.service.status()
@@ -406,14 +468,20 @@ class TelegramUI:
         await render(event, "🛠 <b>Состояние служб</b>\n\n" + (text or "Службы пока не настроены."),
                      [[button("← Сервер", "status")]])
 
-    async def ask_confirmation(self, event: CallbackQuery, state: FSMContext, action: Action, text: str) -> None:
-        token = await self.begin(state, Confirmation.waiting, operation=action.name, target=action.target, page=action.page)
+    async def ask_confirmation(self, event: CallbackQuery, text: str, operation: str,
+                               target: int = 0, page: int = 0, extra: list[int] | None = None) -> None:
+        self.confirmations = {token: record for token, record in getattr(self, "confirmations", {}).items()
+                              if record["expires"] > time.monotonic()}
+        token = token_hex(5)
+        self.confirmations[token] = {"operation": operation, "target": target, "page": page,
+                                     "extra": extra or [], "expires": time.monotonic() + 900}
         await render(event, text, [[button("✅ Подтвердить", "confirm", token=token), button("↩️ Назад", "discard", token=token)]])
 
     async def confirm_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
-        data = await self.wizard(state, callback_data.token, Confirmation.waiting)
-        await state.clear()
-        operation, target, page = data["operation"], data["target"], data["page"]
+        record = getattr(self, "confirmations", {}).pop(callback_data.token, None)
+        if record is None or record["expires"] <= time.monotonic():
+            raise ValueError("Кнопка устарела. Откройте действие заново.")
+        operation, target, page = record["operation"], record["target"], record["page"]
         if callback_data.name == "discard":
             if operation == "revoke":
                 await self.key_card(event, target, page)
@@ -425,18 +493,21 @@ class TelegramUI:
         elif operation == "delete":
             room = self.service.get_room(target)
             await self.service.delete_room(target)
-            await self.rooms(event, page, room.platform)
-        else:
-            room = await self.service.change_room_state(target, running=operation == "start")
-            await self.room_card(event, room, page)
-
-    async def cancel(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
-        data = await self.wizard(state, callback_data.token)
-        await state.clear()
-        if data.get("selection"):
-            await self.keys(event, "keys", 0)
-        else:
-            await self.connections(event)
+            await self.rooms(event, page, room.platform, state)
+        elif operation == "batch_delete":
+            done, failed = 0, 0
+            for room_id in record["extra"]:
+                try:
+                    await self.service.delete_room(room_id)
+                    done += 1
+                except (RuntimeError, ValueError):
+                    failed += 1
+            await self._set_picked(state, set())
+            await self.rooms(event, 0, None, state)
+            summary = f"🗑 Удалено комнат: {done}."
+            if failed:
+                summary += f" Не удалось: {failed} — подробности в журнале."
+            await origin_message(event).answer(summary, parse_mode=None)
 
     async def idle(self, event: CallbackQuery) -> None:
         pass
@@ -478,6 +549,7 @@ def create_dispatcher(service: Service, owner_id: int, on_bind=None) -> Dispatch
 async def configure_menu(bot: Bot) -> None:
     await bot.set_my_commands([
         BotCommand(command="start", description="🏠 Главное меню"),
+        BotCommand(command="rooms", description="🎥 Комнаты"),
         BotCommand(command="help", description="❔ Как пользоваться ботом"),
         BotCommand(command="cancel", description="✖️ Отменить текущее действие"),
     ])

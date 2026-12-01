@@ -74,6 +74,14 @@ class Service:
         await self._reconcile_room(room_id)
         return self.store.room(room_id)
 
+    def rename_room(self, room_id: int, name: str) -> Room:
+        name = clean_name(name)
+        if not name:
+            raise ValueError("Введите новое имя комнаты.")
+        if self.store.room(room_id).deleted:
+            raise ValueError("Комната удалена.")
+        return self.store.rename_room(room_id, name)
+
     async def delete_room(self, room_id: int) -> None:
         self.store.set_room_state(room_id, "delete")
         await self._reconcile_room(room_id)

@@ -74,17 +74,20 @@ def test_editing_an_existing_partial_selection_does_not_expand_to_whole_groups(s
     asyncio.run(scenario())
 
 
-def test_connections_show_platforms_then_only_that_platform(service):
+def test_room_list_shows_everything_and_filters_by_platform(service):
     chat = OwnerChat(service)
     async def scenario():
         await add_rooms(service)
-        await chat.open("Подключения")
-        assert "jitsi room" not in last(chat).text
-        await chat.click("Mamba / Jitsi")
+        await chat.open("Комнаты")
+        assert "Комнаты" in last(chat).text
         labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
-        assert "jitsi room" in labels and "vkcalls room" not in labels
-        await chat.click("Назад")
-        assert "Площадки" in last(chat).text
+        assert "jitsi room" in labels and "vkcalls room" in labels
+        await chat.click("VK · 2")
+        labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
+        assert "vkcalls room" in labels and "jitsi room" not in labels
+        await chat.click("Все · 5")
+        labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
+        assert "jitsi room" in labels and "vkcalls room" in labels
     asyncio.run(scenario())
 
 
@@ -111,7 +114,7 @@ def test_key_card_is_short_and_revocation_is_in_secondary_actions(service):
 def test_room_creation_starts_with_platform_and_waits_for_confirmation(service):
     chat = OwnerChat(service)
     async def scenario():
-        await chat.open("Подключения")
+        await chat.open("Комнаты")
         await chat.click("Добавить комнаты")
         assert chat.button("Mamba / Jitsi", last(chat))
         await chat.click("Mamba / Jitsi")
@@ -170,7 +173,7 @@ def test_partial_room_batch_reports_one_error_and_does_not_replay_completed_room
     chat = OwnerChat(service)
     async def scenario():
         await service.create_room("Существующая", "vkcalls", "https://vk.ru/call/join/bbb")
-        await chat.open("Подключения")
+        await chat.open("Комнаты")
         await chat.click("Добавить комнаты")
         await chat.click("VK Calls")
         await chat.message("https://vk.ru/call/join/aaa\nhttps://vk.ru/call/join/bbb")
@@ -186,4 +189,57 @@ def test_partial_room_batch_reports_one_error_and_does_not_replay_completed_room
         assert "уже добавлена" in reports[0].text
         await chat.callback(create, message=review)
         assert len(service.list_rooms()) == 2
+    asyncio.run(scenario())
+
+
+def test_rooms_command_opens_the_room_list(service):
+    chat = OwnerChat(service)
+    async def scenario():
+        await add_rooms(service)
+        await chat.message("/rooms")
+        assert "Комнаты" in last(chat).text
+    asyncio.run(scenario())
+
+
+def test_rooms_can_be_stopped_and_deleted_in_bulk(service):
+    chat = OwnerChat(service)
+    async def scenario():
+        await add_rooms(service)
+        rooms = service.list_rooms()[:2]
+        await chat.open("Комнаты")
+        await chat.click("⬜️")
+        await chat.click("⬜️")
+        await chat.click("⏸ 2")
+        assert not service.get_room(rooms[0].id).running and not service.get_room(rooms[1].id).running
+        list_message = next(m for m in reversed(list(chat.session.messages.values())) if m.reply_markup)
+        await chat.click("🗑 2", message=list_message)
+        assert "Удалить 2 комнат" in last(chat).text
+        await chat.click("Подтвердить")
+        assert len(service.list_rooms()) == 3
+    asyncio.run(scenario())
+
+
+def test_renaming_a_single_picked_room(service):
+    chat = OwnerChat(service)
+    async def scenario():
+        rooms = await add_rooms(service)
+        await chat.open("Комнаты")
+        await chat.click("⬜️")
+        await chat.click("✏️")
+        await chat.message("Вождь")
+        assert service.get_room(rooms[0].id).name == "Вождь"
+    asyncio.run(scenario())
+
+
+def test_room_card_deletes_directly_after_confirmation(service):
+    chat = OwnerChat(service)
+    async def scenario():
+        rooms = await add_rooms(service)
+        await chat.open("Комнаты")
+        await chat.click("jitsi room 1")
+        labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
+        assert "Удалить комнату" in labels and "Ещё" not in labels
+        await chat.click("Удалить комнату")
+        await chat.click("Подтвердить")
+        assert rooms[0].id not in {room.id for room in service.list_rooms()}
     asyncio.run(scenario())

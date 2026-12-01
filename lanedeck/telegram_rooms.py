@@ -146,7 +146,7 @@ class RoomWizard:
         if data.get("key_draft"):
             await self.ui.key_wizard.resume(event, state, data["key_draft"], created=[])
         else:
-            await self.ui.platforms(event)
+            await self.ui.rooms(event, 0, None, state)
 
     async def create(self, event, state, data) -> None:
         await state.set_state(RoomSetup.creating)
@@ -167,7 +167,7 @@ class RoomWizard:
             if data.get("key_draft"):
                 await self.ui.key_wizard.resume(event, state, data["key_draft"], created=created)
             else:
-                await self.ui.rooms(event, 0, data["platform"])
+                await self.ui.rooms(event, 0, data["platform"], state)
             reason = short(str(exc), 240) if isinstance(exc, (RuntimeError, ValueError)) else "Проверьте состояние сервера."
             await origin_message(event).answer(f"⚠️ Создано комнат: {len(created)} из {data['count']}.\n{reason}", parse_mode=None)
             LOG.warning("Room batch stopped (%s), created %s of %s", type(exc).__name__, len(created), data["count"])
@@ -181,7 +181,7 @@ class RoomWizard:
         elif len(created) == 1:
             await self.ui.room_card(event, created[0])
         else:
-            await self.ui.rooms(event, 0, data["platform"])
+            await self.ui.rooms(event, 0, data["platform"], state)
 
     async def action(self, event, callback_data: Action, state) -> None:
         data = await self.ui.wizard(state, callback_data.token)
