@@ -227,7 +227,9 @@ def test_key_room_selection_preserves_changes_across_pages():
         assert submitted == [(key.name, [i for i in range(1, 1001) if i not in {1, excluded}])]
         assert all("secret" not in (method.text or "") for method in chat.session.requests if isinstance(method, (SendMessage, EditMessageText)))
         await chat.click("Получить подключение")
-        assert len([method for method in chat.session.requests if isinstance(method, SendDocument)]) == 1
+        assert not any(isinstance(method, SendDocument) for method in chat.session.requests)
+        blocks = [method.text for method in chat.session.requests if isinstance(method, SendMessage) and "<pre>" in (method.text or "")]
+        assert blocks and "<pre>secret</pre>" in "".join(blocks)
 
     asyncio.run(scenario())
 
@@ -573,13 +575,14 @@ def test_downloaded_files_keep_navigation_buttons():
     async def scenario():
         from lanedeck.telegram import Action
         await chat.callback(Action(name='download', target=1).pack())
-        document = next(method for method in chat.session.requests if isinstance(method, SendDocument))
-        assert document.document.data == b'personal-file'
-        assert document.caption
-        actions = [Action.unpack(button.callback_data).name for row in document.reply_markup.inline_keyboard for button in row]
+        assert not any(isinstance(method, SendDocument) for method in chat.session.requests)
+        key_message = list(chat.session.messages.values())[-1]
+        assert '<pre>personal-file</pre>' in key_message.text
+        assert 'нажми на блок' in key_message.text
+        actions = [Action.unpack(button.callback_data).name for row in key_message.reply_markup.inline_keyboard for button in row]
         assert actions == ['keys']
         await chat.click('К ключам')
-        assert isinstance(chat.session.requests[-1], SendMessage)
+        assert isinstance(chat.session.requests[-1], (SendMessage, EditMessageText))
         assert 'Ключи доступа' in chat.session.requests[-1].text
 
     asyncio.run(scenario())

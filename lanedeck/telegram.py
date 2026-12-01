@@ -19,6 +19,7 @@ from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
     InlineKeyboardMarkup,
+    LinkPreviewOptions,
     Message,
 )
 
@@ -132,7 +133,7 @@ class TelegramUI:
                          "1. Добавьте комнаты в разделе «Комнаты».\n"
                          "2. В «Ключах» выберите площадки или отдельные комнаты.\n"
                          "3. Задайте имя, проверьте итог и нажмите «Создать ключ».\n"
-                         "4. Получите файл подключения в карточке ключа и импортируйте его в MultiLane.\n\n"
+                         "4. Нажмите «Получить подключение» — ключ придёт сообщением, скопируйте его в MultiLane.\n\n"
                          "📊 В разделе «Сервер» — состояние служб и трафик.\n"
                          "Все действия доступны кнопками ниже.", [[button("🏠 Меню", "home")]])
         elif command.command == "rooms":
@@ -456,7 +457,21 @@ class TelegramUI:
                      [button("← Главное меню", "home")]])
 
     async def send_key(self, event: Message | CallbackQuery, key_id: int) -> None:
-        await self.send_file(event, self.service.key_subscription(key_id), f"lanedeck-key-{key_id}.txt")
+        content = self.service.key_subscription(key_id).decode("utf-8", "strict")
+        chunks, current = [], ""
+        for line in content.splitlines():
+            if len(current) + len(line) + 1 > 3800 and current:
+                chunks.append(current)
+                current = ""
+            current += line + "\n"
+        if current:
+            chunks.append(current)
+        message = origin_message(event)
+        for index, chunk in enumerate(chunks):
+            header = "🔑 <b>Подключение для MultiLane</b> — нажми на блок, чтобы скопировать." if index == 0 else "🔑 <b>Продолжение</b>"
+            markup = InlineKeyboardMarkup(inline_keyboard=[[button("← К ключам", "keys")]]) if index == len(chunks) - 1 else None
+            await message.answer(f"{header}\n\n<pre>{escape(chunk.strip())}</pre>", parse_mode="HTML",
+                                 link_preview_options=LinkPreviewOptions(is_disabled=True), reply_markup=markup)
 
     @staticmethod
     async def send_file(event: Message | CallbackQuery, content: bytes, filename: str) -> None:
