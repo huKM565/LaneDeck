@@ -367,7 +367,9 @@ class TelegramUI:
         for key in current:
             pending = bool(self.service.key_pending(key.id))
             status = self.key_state(key, pending, bool(self.service.key_rooms(key.id)))
-            rows.append([button(f"{status.split()[0]} {key.name}", "key", key.id)])
+            places = self.key_places(key.id)
+            label = f"{status.split()[0]} {key.name}" + (f" · {places}" if places else "")
+            rows.append([button(label, "key", key.id)])
         rows.append(navigation(view, page, pages))
         if not revoked:
             rows.append([button("➕ Создать ключ", "key_new")])
@@ -377,6 +379,15 @@ class TelegramUI:
         title = "Отозванные ключи" if revoked else "Ключи доступа"
         body = f"Всего: <b>{len(keys)}</b>. Выберите ключ." if keys else "Здесь пока пусто."
         await render(event, f"🔑 <b>{title}</b>\n\n{body}", rows)
+
+    def key_places(self, key_id: int) -> str:
+        tags: list[str] = []
+        for room in self.service.key_rooms(key_id):
+            tag = (instance_tag(room.room_ref) if room.platform == "jitsi"
+                   else PLATFORM_SHORT.get(room.platform, room.platform))
+            if tag not in tags:
+                tags.append(tag)
+        return " · ".join(tags)
 
     @staticmethod
     def key_state(key: AccessKey, pending: bool, has_rooms: bool = True) -> str:

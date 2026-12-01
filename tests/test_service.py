@@ -60,6 +60,30 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(room.name, r"^Встреча [0-9a-f]{6}$")
         self.assertNotEqual(room.name, room.slug)
 
+    async def test_same_key_name_allowed_for_different_rooms(self):
+        first_room = await self.service.create_room("A", "jitsi", "https://meet.mamba.group/a")
+        second_room = await self.service.create_room("B", "jitsi", "https://meet.mirox.chat/b")
+        first = await self.service.create_key("Сбер", [first_room.id])
+        second = await self.service.create_key("Сбер", [second_room.id])
+        self.assertNotEqual(first.id, second.id)
+        self.assertEqual(self.store.key("Сбер").id, first.id)
+
+    async def test_legacy_unique_name_schema_migrates_in_place(self):
+        import sqlite3
+        path = Path(self.temp.name) / "old.db"
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            "CREATE TABLE access_keys (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,"
+            " secret TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, revoked_at TEXT);"
+        )
+        conn.execute("INSERT INTO access_keys VALUES (1, 'Сбер', 'x', 'now', NULL)")
+        conn.commit()
+        conn.close()
+        store = Store(path)
+        self.addCleanup(lambda: store.close())
+        store.create_key("Сбер", set())
+        self.assertEqual(len([key for key in store.keys() if key.name == "Сбер"]), 2)
+
     async def test_revoked_key_stops_relay_of_room_stuck_in_deletion(self):
         room = await self.service.create_room("Удаление", "jitsi", "https://meet.example/x")
         key = await self.service.create_key("Клиент", [room.id])

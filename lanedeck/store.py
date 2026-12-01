@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS room_jobs (
     room_id INTEGER PRIMARY KEY REFERENCES rooms(id), action TEXT NOT NULL, version INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS access_keys (
-    id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, secret TEXT NOT NULL UNIQUE,
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, secret TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL, revoked_at TEXT
 );
 CREATE TABLE IF NOT EXISTS key_rooms (
@@ -73,6 +73,7 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._relax_key_names()
         with self.db:
             tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             if "direct_daily" in tables:
@@ -87,6 +88,24 @@ class Store:
                 "INSERT OR IGNORE INTO meta VALUES ('master_secret', ?)", (secrets.token_hex(32),),
             )
 
+
+    def _relax_key_names(self) -> None:
+        row = self.db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='access_keys'"
+        ).fetchone()
+        if not row or "NOCASE UNIQUE" not in (row["sql"] or ""):
+            return
+        self.db.executescript("""
+            PRAGMA foreign_keys = OFF;
+            CREATE TABLE access_keys_new (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, secret TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL, revoked_at TEXT
+            );
+            INSERT INTO access_keys_new SELECT id, name, secret, created_at, revoked_at FROM access_keys;
+            DROP TABLE access_keys;
+            ALTER TABLE access_keys_new RENAME TO access_keys;
+            PRAGMA foreign_keys = ON;
+        """)
     def close(self) -> None:
         self.db.close()
 
@@ -177,7 +196,7 @@ class Store:
     def key(self, reference: int | str) -> AccessKey:
         row = self.db.execute(
             "SELECT * FROM access_keys WHERE id = ?" if isinstance(reference, int)
-            else "SELECT * FROM access_keys WHERE name = ?",
+            else "SELECT * FROM access_keys WHERE name = ? ORDER BY id",
             (reference,),
         ).fetchone()
         if row is None:
@@ -227,7 +246,7 @@ class Store:
                 self._set_membership(key_id, room_ids)
                 self._queue_key(key_id, "create", room_ids)
         except sqlite3.IntegrityError as exc:
-            raise ValueError("Ключ с таким именем уже существует.") from exc
+            raise ValueError("Не удалось создать ключ.") from exc
         return self.key(key_id)
 
     def replace_key_rooms(self, key_id: int, room_ids: set[int]) -> set[int]:
