@@ -30,6 +30,7 @@ from .telegram_common import (
     PLATFORMS,
     PLATFORM_SHORT,
     instance_tag,
+    room_tag,
     Action,
     KeySetup,
     RoomRename,
@@ -402,8 +403,8 @@ class TelegramUI:
         pending = self.service.key_pending(key.id)
         traffic = self.service.key_traffic(key.id)
         rooms = self.service.key_rooms(key.id)
-        counts = Counter(room.platform for room in rooms)
-        labels = [f"{PLATFORMS[platform]} · {count}" for platform, count in counts.items()]
+        counts = Counter(room_tag(room) for room in rooms)
+        labels = [f"{tag} · {count}" for tag, count in counts.items()]
         lines = [f"🔑 <b>{escape(short(key.name, 120))}</b>\n{self.key_state(key, bool(pending), bool(rooms))}",
                  escape("\n".join(labels)) or "Подключений нет",
                  f"Сегодня · UTC\n{traffic_line(traffic, today=True)}\n\nВсего\n{traffic_line(traffic)}"]

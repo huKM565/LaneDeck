@@ -1,9 +1,31 @@
 from collections import defaultdict
 from time import time
+from urllib.parse import urlsplit
 
 from .models import Room
 
 PROVIDERS = {"jitsi": "Jitsi/Mamba", "vkcalls": "VK Calls"}
+
+
+def instance_tag(reference: str) -> str:
+    try:
+        host = urlsplit(reference).hostname or ""
+    except ValueError:
+        return "Jitsi"
+    for prefix in ("meet.", "jitsi.", "conf.", "web."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    parts = host.split(".")
+    if len(parts) > 1:
+        parts = parts[:-1]
+    return parts[0].title() if parts and parts[0] else "Jitsi"
+
+
+def group_label(platform: str, group: list) -> str:
+    if platform != "jitsi":
+        return PROVIDERS[platform]
+    tags = sorted({instance_tag(room.room_ref) for room in group})
+    return "/".join(tags) if tags else "Jitsi"
 
 
 def render(name: str, secret: str, rooms: list[Room], bond_uuid: str | None) -> bytes:
@@ -17,7 +39,7 @@ def render(name: str, secret: str, rooms: list[Room], bond_uuid: str | None) -> 
         for (platform, _), group in grouped.items():
             lines.extend([
                 room_uri(group[0], secret),
-                f"##name: {name} — {PROVIDERS[platform]} {len(group)}x",
+                f"##name: {name} — {group_label(platform, group)} {len(group)}x",
                 f"##group: {name}",
             ])
             if len(group) > 1:
