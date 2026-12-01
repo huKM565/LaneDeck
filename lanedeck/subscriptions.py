@@ -3,7 +3,7 @@ from time import time
 
 from .models import Room
 
-PROVIDERS = {"jitsi": "Jitsi", "vkcalls": "VK Calls", "salutejazz": "SaluteJazz"}
+PROVIDERS = {"jitsi": "Jitsi/Mamba", "vkcalls": "VK Calls", "salutejazz": "SaluteJazz"}
 
 
 def render(name: str, secret: str, rooms: list[Room], bond_uuid: str | None) -> bytes:

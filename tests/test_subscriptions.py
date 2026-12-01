@@ -52,7 +52,7 @@ class SubscriptionTest(unittest.TestCase):
         self.assertEqual(UUID, field(entries[0], "bond-vless").split("@")[0].split("//")[1])
         self.assertEqual("1", field(entries[0], "bond-active"))
         self.assertNotIn("##rooms:", text)
-        self.assertEqual("Один — Jitsi 1x", field(entries[0], "name"))
+        self.assertEqual("Один — Jitsi/Mamba 1x", field(entries[0], "name"))
 
     def test_five_rooms_share_one_bond_and_keep_every_path(self):
         rooms = [room(number) for number in range(1, 6)]
@@ -65,7 +65,7 @@ class SubscriptionTest(unittest.TestCase):
             ", ".join(item.room_ref for item in rooms[1:]),
             field(entries[0], "rooms"),
         )
-        self.assertEqual("Пять — Jitsi 5x", field(entries[0], "name"))
+        self.assertEqual("Пять — Jitsi/Mamba 5x", field(entries[0], "name"))
         self.assertEqual(1, sum(line.startswith("olcrtc://") for line in text.splitlines()))
 
     def test_one_thousand_rooms_stay_in_the_bond(self):
