@@ -71,7 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/huKM565/lanedeck/refs/heads/master/
 
 Прямой Xray устанавливается из закреплённого официального выпуска 26.11.9 с проверкой официального SHA-256. Он хранится в `/opt/lanedeck/engines/xray` и обслуживает VLESS и Hysteria2 отдельными службами. Настройки и закрытые ключи находятся в `/etc/lanedeck/direct`, состояние сертификатов — `/var/lib/lanedeck/acme`. Внутренний Xray и BondMux комнат остаются отдельными. Прямые протоколы доступны и при установке с `--no-bonding`.
 
-В `/etc/lanedeck/config.toml` можно задать `vless_port`, `hysteria2_port` и `reality_target` (по умолчанию `www.microsoft.com`). После изменения настроек перезапустите бота, дождитесь применения и скачайте файлы ключей заново. Цель REALITY должна быть доступна с VDS и поддерживать TLS 1.3 и HTTP/2.
+В `/etc/lanedeck/config.toml` можно задать `vless_port`, `hysteria2_port` и `reality_target` (по умолчанию `www.vk.com`). Явно заданный `reality_target` сохраняется при обновлении. После изменения настроек перезапустите бота, дождитесь применения и скачайте файлы ключей заново. При смене цели REALITY существующая пара ключей и short ID сохраняются. Цель должна поддерживать TLS 1.3 и HTTP/2 и быть доступна с VDS; SNI должен также подходить для сети клиента. Проверка TLS с VDS не проверяет ограничения в сети клиента.
 
 Подробнее: [REALITY](https://github.com/XTLS/REALITY), [Hysteria2 в Xray](https://xtls.github.io/en/config/inbounds/hysteria.html), [сертификаты на IP через Certbot](https://letsencrypt.org/2026/03/11/shorter-certs-certbot).
 

@@ -145,7 +145,7 @@ def test_personal_credentials_work_and_revoked_credentials_cannot_reconnect(tmp_
         if protocol == "vless":
             outbound.update(uuid=first.credential, flow="xtls-rprx-vision", tls={"enabled": True,
                 "server_name": "reality.e2e.test", "utls": {"enabled": True, "fingerprint": "chrome"},
-                "reality": {"enabled": True, "public_key": fields.get("Password") or fields["PublicKey"],
+                "reality": {"enabled": True, "public_key": fields.get("Password (PublicKey)") or fields.get("Password") or fields["PublicKey"],
                             "short_id": info["short_id"]}})
         else:
             outbound.update(password=first.credential, tls={"enabled": True, "server_name": "127.0.0.1",

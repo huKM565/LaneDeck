@@ -222,7 +222,7 @@ def free_port(preferred: int, *, udp: bool = False, loopback: bool = False, ipv6
     raise ValueError("Порты подключения заняты. Задайте свободный порт в конфигурации LaneDeck.")
 
 
-def reality_parameters(binary: Path, target: str) -> dict:
+def reality_parameters(binary: Path, target: str, previous: dict | None = None) -> dict:
     normalize_host(target)
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -234,6 +234,9 @@ def reality_parameters(binary: Path, target: str) -> dict:
                 raise ValueError("Сайт прикрытия REALITY должен поддерживать TLS 1.3 и HTTP/2.")
     except OSError:
         raise ValueError("Сайт прикрытия REALITY недоступен. Проверьте reality_target в конфигурации.") from None
+    key_fields = ("private_key", "public_key", "short_id")
+    if previous and all(previous.get(field) for field in key_fields):
+        return {"target": target, **{field: previous[field] for field in key_fields}}
     _, output = run(str(binary), "x25519")
     fields = dict(line.split(": ", 1) for line in output.splitlines() if ": " in line)
     private = fields.get("PrivateKey")
@@ -274,7 +277,7 @@ def prepare(request_path: Path, request: dict) -> None:
     meta["api_port"] = previous.get("api_port") or free_port(10085 if protocol == "vless" else 10086, loopback=True)
     if protocol == "vless":
         if not previous.get("private_key") or previous.get("target") != request["target"]:
-            meta.update(reality_parameters(binary, request["target"]))
+            meta.update(reality_parameters(binary, request["target"], previous))
     elif protocol == "hysteria2":
         cert, key = ensure_certificate(request, previous)
         meta.update(certificate=str(cert), certificate_key=str(key), certificate_source=str(cert),

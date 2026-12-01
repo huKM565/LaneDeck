@@ -30,7 +30,7 @@ class Settings:
     direct_state: Path = Path("/var/lib/lanedeck/acme")
     vless_port: int = 443
     hysteria2_port: int = 443
-    reality_target: str = "www.microsoft.com"
+    reality_target: str = "www.vk.com"
 
     @classmethod
     def load(cls, path: Path) -> "Settings":

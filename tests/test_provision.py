@@ -7,6 +7,64 @@ from hashlib import sha256
 import pytest
 
 
+@pytest.fixture
+def reality_request(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from lanedeck import provision
+    from lanedeck.models import Settings
+
+    secured = SimpleNamespace(selected_alpn_protocol=lambda: "h2")
+    context = SimpleNamespace(set_alpn_protocols=lambda protocols: None,
+                              wrap_socket=lambda *args, **kwargs: nullcontext(secured))
+    monkeypatch.setattr(provision.ssl, "create_default_context", lambda: context)
+    monkeypatch.setattr(provision.socket, "create_connection", lambda *args, **kwargs: nullcontext(None))
+    monkeypatch.setattr(provision, "ensure_xray", lambda binary: None)
+    monkeypatch.setattr(provision, "free_port", lambda preferred, **kwargs: preferred)
+    monkeypatch.setattr(provision, "firewall_rule", lambda *args: None)
+    binary = tmp_path / "xray"
+    binary.write_text(f"#!{sys.executable}\nprint('PrivateKey: new-private-key')\n"
+                      "print('Password (PublicKey): new-public-key')\nprint('Hash32: hash')\n")
+    binary.chmod(0o755)
+    return {"protocol": "vless", "host": "8.8.8.8", "port": 443,
+            "target": Settings("token", 1).reality_target,
+            "direct_dir": str(tmp_path / "direct"), "binary": str(binary)}
+
+
+def test_default_vless_provisioning_uses_vk_for_target_and_export(reality_request, tmp_path):
+    from urllib.parse import parse_qs, urlsplit
+
+    from lanedeck import provision
+    from lanedeck.direct import connection_uri, server_config
+    from lanedeck.models import DirectAccess
+
+    provision.prepare(tmp_path / "request.json", reality_request)
+    meta = json.loads((tmp_path / "direct/vless.meta.json").read_text())
+    user = DirectAccess(1, "vless", "test-user")
+    config = server_config("vless", [user], meta)
+    assert config["inbounds"][0]["streamSettings"]["realitySettings"]["target"] == "www.vk.com:443"
+    assert parse_qs(urlsplit(connection_uri(user, meta, "test")).query)["sni"] == ["www.vk.com"]
+
+
+def test_switching_reality_target_preserves_existing_key_pair(reality_request, tmp_path):
+    from lanedeck import provision
+
+    directory = tmp_path / "direct"
+    directory.mkdir()
+    meta_path = directory / "vless.meta.json"
+    meta_path.write_text(json.dumps({"target": "www.microsoft.com", "private_key": "existing-private-key",
+                                     "public_key": "existing-public-key", "short_id": "0123456789abcdef",
+                                     "port": 443, "requested_port": 443, "api_port": 10085}))
+    reality_request["target"] = "www.vk.com"
+    provision.prepare(tmp_path / "request.json", reality_request)
+    meta = json.loads(meta_path.read_text())
+    assert meta["target"] == "www.vk.com"
+    assert meta["private_key"] == "existing-private-key"
+    assert meta["public_key"] == "existing-public-key"
+    assert meta["short_id"] == "0123456789abcdef"
+
+
 @pytest.mark.parametrize("public_label", ["Password (PublicKey)", "Password", "PublicKey"])
 def test_reality_accepts_xray_public_key_labels(tmp_path, monkeypatch, public_label):
     from contextlib import nullcontext
