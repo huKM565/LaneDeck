@@ -243,3 +243,19 @@ def test_room_card_deletes_directly_after_confirmation(service):
         await chat.click("Подтвердить")
         assert rooms[0].id not in {room.id for room in service.list_rooms()}
     asyncio.run(scenario())
+
+
+def test_room_wizard_skips_platform_when_filter_is_active(service):
+    chat = OwnerChat(service)
+    async def scenario():
+        await service.create_room("Эталон", "vkcalls", "https://vk.ru/call/join/aaa")
+        await chat.open("Комнаты")
+        await chat.click("VK · 1")
+        await chat.click("Добавить комнаты")
+        assert "Выберите площадку" not in last(chat).text
+        assert "звонки VK" in last(chat).text
+        await chat.message("https://vk.ru/call/join/bbb")
+        await chat.message("Дубль")
+        await chat.click("Создать комнаты")
+        assert [room.name for room in service.list_rooms()] == ["Эталон", "Дубль"]
+    asyncio.run(scenario())

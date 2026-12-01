@@ -37,9 +37,19 @@ class RoomWizard:
     def register(self, router) -> None:
         router.callback_query.register(self.action, Action.filter(F.name.startswith("rw_")))
 
-    async def start(self, event, state, key_draft=None) -> None:
+    async def start(self, event, state, key_draft=None, platform_hint: str | None = None) -> None:
         await self.ui.begin(state, RoomSetup.platform, key_draft=key_draft, name="", count=1, reference=None)
-        await self.platforms(event, state)
+        if platform_hint in PLATFORMS:
+            await self.after_platform(event, state, platform_hint)
+        else:
+            await self.platforms(event, state)
+
+    async def after_platform(self, event, state, platform: str) -> None:
+        await state.update_data(platform=platform, count=1, reference=None)
+        if platform == "jitsi":
+            await self.count(event, state)
+        else:
+            await self.links(event, state, platform)
 
     @staticmethod
     def controls(data, step):
@@ -209,12 +219,7 @@ class RoomWizard:
         elif action == "rw_platform":
             if not 0 <= callback_data.target < len(PLATFORMS):
                 raise ValueError("Площадка недоступна.")
-            platform = list(PLATFORMS)[callback_data.target]
-            await state.update_data(platform=platform, count=1, reference=None)
-            if platform == "jitsi":
-                await self.count(event, state)
-            else:
-                await self.links(event, state, platform)
+            await self.after_platform(event, state, list(PLATFORMS)[callback_data.target])
         elif action == "rw_count":
             await self.select_count(event, state, callback_data.target)
         elif action == "rw_instances":

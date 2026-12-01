@@ -147,9 +147,10 @@ class TelegramUI:
 
     async def main_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
         await state.clear()
-        await self.open_main(event, state, callback_data.name, callback_data.page)
+        await self.open_main(event, state, callback_data.name, callback_data.page, callback_data.target)
 
-    async def open_main(self, event: Message | CallbackQuery, state: FSMContext, name: str, page: int) -> None:
+    async def open_main(self, event: Message | CallbackQuery, state: FSMContext, name: str, page: int,
+                        target: int = 0) -> None:
         if name == "home":
             await self.home(event)
         elif name == "rooms":
@@ -167,7 +168,7 @@ class TelegramUI:
         elif name == "archive":
             await self.send_file(event, self.service.subscriptions_archive(), "lanedeck-subscriptions.zip")
         elif name == "room_add":
-            await self.start_room_wizard(event, state)
+            await self.start_room_wizard(event, state, platform_hint=self._platform_by_target(target))
         elif name == "key_new":
             await self.start_key_wizard(event, state)
 
@@ -223,7 +224,7 @@ class TelegramUI:
             if len(picked) == 1:
                 batch.append(button("✏️ Переименовать", "batch_rename", target))
             rows.append(batch)
-        rows.append([button("➕ Добавить комнаты", "room_add"), button("← Главное меню", "home")])
+        rows.append([button("➕ Добавить комнаты", "room_add", self._filter_target(platform)), button("← Главное меню", "home")])
         body = "Выберите комнату, отметьте ☑️ — появятся действия для пачки." if rooms else "Комнат пока нет. Добавьте первую."
         await render(event, f"🎥 <b>Комнаты</b>\n\n{body}", rows)
 
@@ -446,8 +447,8 @@ class TelegramUI:
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button("← К ключам", "keys")]]),
         )
 
-    async def start_room_wizard(self, event, state: FSMContext, key_draft=None) -> None:
-        await self.room_wizard.start(event, state, key_draft)
+    async def start_room_wizard(self, event, state: FSMContext, key_draft=None, platform_hint: str | None = None) -> None:
+        await self.room_wizard.start(event, state, key_draft, platform_hint)
 
     async def start_key_wizard(self, event, state: FSMContext) -> None:
         await self.key_wizard.start(event, state)
