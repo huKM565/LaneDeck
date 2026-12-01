@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 TEMPLATES = Path(__file__).resolve().parent
-DEFAULT_JITSI = "https://meet.mamba.group"
+DEFAULT_JITSI = ["https://meet.mamba.group", "https://meet.ffmuc.net"]
 
 
 def credentials(config):
@@ -37,7 +37,7 @@ def create_config(path, bonding):
     if not re.fullmatch(r"[0-9]+", owner):
         raise ValueError("ID владельца должен быть целым числом.")
     token, owner = credentials({"token": token, "owner_id": int(owner)})
-    instances = os.environ.get("LANEDECK_SETUP_JITSI", "").splitlines() or [DEFAULT_JITSI]
+    instances = os.environ.get("LANEDECK_SETUP_JITSI", "").splitlines() or DEFAULT_JITSI
     instances = list(dict.fromkeys(instance.rstrip("/") for instance in instances))
     for instance in instances:
         url = urllib.parse.urlsplit(instance)

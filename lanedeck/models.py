@@ -14,7 +14,7 @@ def key_tag(secret: str) -> str:
 class Settings:
     token: str
     owner_id: int
-    jitsi: tuple[str, ...] = ("https://meet.mamba.group",)
+    jitsi: tuple[str, ...] = ("https://meet.mamba.group", "https://meet.ffmuc.net")
     bonding: bool = True
     stats_interval: float = 60
     poll_concurrency: int = 64

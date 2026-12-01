@@ -208,7 +208,7 @@ class InstallerTest(unittest.TestCase):
             db.execute("INSERT INTO data VALUES ('kept')")
         previous = self.database.read_bytes()
         self.assertFalse((self.root / "etc/olcrtc/xray.json").exists())
-        self.assertEqual(tomllib.loads(config.decode())["jitsi"], ["https://meet.mamba.group"])
+        self.assertEqual(tomllib.loads(config.decode())["jitsi"], ["https://meet.mamba.group", "https://meet.ffmuc.net"])
         (self.source / "lanedeck/__main__.py").write_text("print('release two')\n")
         self.commands.unlink()
         self.install("--upgrade")

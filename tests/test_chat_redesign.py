@@ -18,7 +18,7 @@ class MeetingRelay(Relay):
 @pytest.fixture
 def service(tmp_path):
     store = Store(tmp_path / "bot.db")
-    app = Service(Settings("token", 42, bonding=False, db_path=tmp_path / "bot.db"), store, MeetingRelay())
+    app = Service(Settings("token", 42, bonding=False, db_path=tmp_path / "bot.db", jitsi=("https://meet.mamba.group",)), store, MeetingRelay())
     yield app
     store.close()
 
