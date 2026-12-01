@@ -110,7 +110,7 @@ class TelegramUI:
 
         actions = {
             self.main_action: ("home", "rooms", "keys", "revoked", "keys_tools", "status", "server_more", "archive", "room_add", "key_new"),
-            self.room_action: ("room", "check", "start", "stop", "delete", "rooms_page", "room_filter", "pick",
+            self.room_action: ("room", "check", "start", "stop", "delete", "rooms_page", "room_filter", "pick", "pick_mode",
                                "batch_start", "batch_stop", "batch_delete", "batch_rename", "rename_cancel"),
             self.key_action: ("key", "key_more", "key_details", "key_retry", "download", "edit", "revoke"),
             self.confirm_action: ("confirm", "discard"),
@@ -207,9 +207,14 @@ class TelegramUI:
         current, page, pages = paginate(groups, page)
         picked = await self._picked(state)
         picked &= {room.id for room in rooms}
+        picking = bool((await state.get_data()).get("pick_mode"))
         target = self._filter_target(platform)
-        rows = [[button(f"{room_state(room).split()[0]} {self.room_label(room)}", "room", room.id, page),
-                 button("☑️" if room.id in picked else "⬜️", "pick", room.id, page)] for room in current]
+        rows = []
+        for room in current:
+            if picking:
+                rows.append([button(f"{'☑️' if room.id in picked else '▫️'} {self.room_label(room)}", "pick", room.id, page)])
+            else:
+                rows.append([button(f"{room_state(room).split()[0]} {self.room_label(room)}", "room", room.id, page)])
         rows.append(navigation("rooms_page", page, pages, target))
         await state.update_data(rooms_view=self._filter_target(platform))
         filters = [button(("✳️ " if platform is None else "") + f"Все · {len(rooms)}", "room_filter", 0)]
@@ -224,6 +229,8 @@ class TelegramUI:
             if len(picked) == 1:
                 batch.append(button("✏️ Переименовать", "batch_rename", target))
             rows.append(batch)
+        mode = [[button("✖️ Готово", "pick_mode", target)]] if picking else ([[button("☑️ Выбрать", "pick_mode", target)]] if rooms else [])
+        rows.extend(mode)
         rows.append([button("➕ Добавить комнаты", "room_add", self._filter_target(platform)), button("← Главное меню", "home")])
         body = "Выберите комнату, отметьте ☑️ — появятся действия для пачки." if rooms else "Комнат пока нет. Добавьте первую."
         await render(event, f"🎥 <b>Комнаты</b>\n\n{body}", rows)
@@ -253,6 +260,11 @@ class TelegramUI:
         if action in ("room_filter", "rooms_page"):
             await self.rooms(event, callback_data.page, self._platform_by_target(callback_data.target), state)
             return
+        if action == "pick_mode":
+            view = (await state.get_data()).get("rooms_view", 0)
+            await state.update_data(pick_mode=not bool((await state.get_data()).get("pick_mode")))
+            await self.rooms(event, callback_data.page, self._platform_by_target(view), state)
+            return
         if action == "pick":
             room = self.service.get_room(callback_data.target)
             if room.deleted:
@@ -273,6 +285,9 @@ class TelegramUI:
         picked = await self._picked(state)
         await state.clear()
         await self._set_picked(state, picked)
+        if action == "room":
+            await self.room_card(event, self.service.get_room(callback_data.target), callback_data.page)
+            return
         room = self.service.get_room(callback_data.target)
         if action == "room":
             await self.room_card(event, room, callback_data.page)

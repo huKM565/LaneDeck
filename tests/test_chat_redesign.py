@@ -207,8 +207,9 @@ def test_rooms_can_be_stopped_and_deleted_in_bulk(service):
         await add_rooms(service)
         rooms = service.list_rooms()[:2]
         await chat.open("Комнаты")
-        await chat.click("⬜️")
-        await chat.click("⬜️")
+        await chat.click("☑️ Выбрать")
+        await chat.click("jitsi room 1")
+        await chat.click("jitsi room 2")
         await chat.click("⏸ 2")
         assert not service.get_room(rooms[0].id).running and not service.get_room(rooms[1].id).running
         list_message = next(m for m in reversed(list(chat.session.messages.values())) if m.reply_markup)
@@ -224,7 +225,8 @@ def test_renaming_a_single_picked_room(service):
     async def scenario():
         rooms = await add_rooms(service)
         await chat.open("Комнаты")
-        await chat.click("⬜️")
+        await chat.click("☑️ Выбрать")
+        await chat.click("jitsi room 1")
         await chat.click("✏️")
         await chat.message("Вождь")
         assert service.get_room(rooms[0].id).name == "Вождь"
