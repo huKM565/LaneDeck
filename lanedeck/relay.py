@@ -21,7 +21,6 @@ HTTP_TIMEOUT = 3
 SECRET = re.compile(r"[A-Fa-f0-9]{64}")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 VK_PATH = re.compile(r"/call/join/([A-Za-z0-9_-]+)/?")
-JAZZ_ROOM = re.compile(r"[a-z0-9]{4,16}:[a-z0-9]{4,16}")
 OFFLINE_STATES = {"inactive", "failed", "missing"}
 RUNNING_STATES = {"active", "reloading"}
 
@@ -159,11 +158,6 @@ class RelayManager:
             raise ValueError("Укажите ссылку VK Calls вида https://vk.ru/call/join/…")
         if platform == "jitsi":
             return await self._jitsi_reference(reference)
-        if platform == "salutejazz":
-            reference = reference.strip() if reference else ""
-            if not JAZZ_ROOM.fullmatch(reference):
-                raise ValueError("Пришлите код и пароль встречи в формате код:пароль.")
-            return reference
         raise ValueError("Неизвестная платформа.")
 
     async def _jitsi_reference(self, reference: str | None) -> str:

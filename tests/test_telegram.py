@@ -343,26 +343,6 @@ def test_vkcalls_batch_rejects_invalid_links_and_stays_in_wizard():
     asyncio.run(scenario())
 
 
-def test_salutejazz_asks_for_existing_meeting_code_and_password():
-    created = []
-
-    async def create_room(name, platform, reference):
-        created.append((name, platform, reference))
-        return room(1, platform=platform, reference=reference)
-
-    chat = OwnerChat(SimpleNamespace(create_room=create_room, list_rooms=list))
-
-    async def scenario():
-        await chat.open("Комнаты")
-        await chat.click("Добавить комнаты")
-        await chat.click("SaluteJazz")
-        await chat.message("abcd:passw1")
-        await chat.message("Jazz")
-        await chat.click("Создать комнаты")
-        assert created == [("Jazz", "salutejazz", "abcd:passw1")]
-
-    asyncio.run(scenario())
-
 
 def test_stale_callback_gets_alert_instead_of_spinner():
     from aiogram.methods import AnswerCallbackQuery
@@ -388,7 +368,7 @@ def test_button_labels_are_capped_by_utf8_bytes():
 
 
 def test_room_stop_is_immediate_and_repeated_stop_is_idempotent():
-    existing = room(9, platform="salutejazz", reference="secretroom:secretpass")
+    existing = room(9, platform="vkcalls", reference="https://vk.ru/call/join/x")
     traffic = SimpleNamespace(up=1, down=2, today_up=1, today_down=2)
     changes = []
 
@@ -638,9 +618,9 @@ def test_old_cancel_button_does_not_cancel_a_new_wizard():
         await chat.click('Комнаты')
         await chat.click('Добавить комнаты')
         new_message = list(chat.session.messages.values())[-1]
-        new_choice = chat.button('SaluteJazz', new_message)
+        new_choice = chat.button('VK Calls', new_message)
         await chat.callback(old_cancel, message=old_message)
         await chat.callback(new_choice, message=new_message)
-        assert 'код:пароль' in list(chat.session.messages.values())[-1].text
+        assert 'звонки VK' in list(chat.session.messages.values())[-1].text
 
     asyncio.run(scenario())

@@ -94,10 +94,6 @@ class SubscriptionTest(unittest.TestCase):
         self.assertEqual(rooms[4].room_ref, field(bonds[1], "rooms"))
         self.assertEqual(2, len(entries))
 
-    def test_salutejazz_codes_survive_the_round_trip(self):
-        entries = bond_entries(render("Сбер", SECRET, [room(8, "salutejazz")], UUID).decode())
-        self.assertEqual(f"olcrtc://salutejazz?datachannel@code8:pass8#{SECRET}", entries[0]["uri"])
-        self.assertEqual("1", field(entries[0], "bond-active"))
 
     def test_stopped_rooms_are_still_delivered(self):
         rooms = [room(1), room(2, running=False)]

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from aiogram import F
 from aiogram.exceptions import TelegramAPIError
 
-from .relay import JAZZ_ROOM, VK_PATH
+from .relay import VK_PATH
 from .service import clean_name, memory_warning
 from .telegram_common import (
     PLATFORMS,
@@ -25,8 +25,7 @@ from .telegram_common import (
 
 LOG = logging.getLogger(__name__)
 
-STEPS = (RoomSetup.platform, RoomSetup.count, RoomSetup.instance, RoomSetup.vk_link,
-         RoomSetup.jazz_link, RoomSetup.name, RoomSetup.review)
+STEPS = (RoomSetup.platform, RoomSetup.count, RoomSetup.instance, RoomSetup.vk_link, RoomSetup.name, RoomSetup.review)
 
 
 class RoomWizard:
@@ -102,12 +101,10 @@ class RoomWizard:
         await render(event, "🎥 <b>Сервер Jitsi</b>\n\nНа каком сервере создать комнаты?", rows + self.controls(data, RoomSetup.instance))
 
     async def links(self, event, state, platform: str) -> None:
-        step = RoomSetup.vk_link if platform == "vkcalls" else RoomSetup.jazz_link
+        step = RoomSetup.vk_link
         await state.set_state(step)
         data = await state.get_data()
-        text = ("Пришлите ссылки на готовые звонки VK — по одной на строку. Можно добавить от 1 до 20 за раз."
-                if platform == "vkcalls" else "Создайте встречу в приложении SaluteJazz и пришлите <b>код:пароль</b>.")
-        await render(event, f"🎥 <b>{PLATFORMS[platform]}</b>\n\n{text}", self.controls(data, step))
+        await render(event, f"🎥 <b>{PLATFORMS[platform]}</b>\n\nПришлите ссылки на готовые звонки VK — по одной на строку. Можно добавить от 1 до 20 за раз.", self.controls(data, step))
 
     async def vk_input(self, event, state) -> None:
         links = [line.strip() for line in event.text.splitlines() if line.strip()]
@@ -121,13 +118,6 @@ class RoomWizard:
         if len(set(links)) != len(links):
             raise ValueError("Ссылки повторяются. Оставьте каждую встречу один раз.")
         await state.update_data(reference=links if len(links) > 1 else links[0], count=len(links))
-        await self.name(event, state)
-
-    async def jazz_input(self, event, state) -> None:
-        reference = event.text.strip()
-        if not JAZZ_ROOM.fullmatch(reference):
-            raise ValueError("Пришлите код и пароль в формате код:пароль.")
-        await state.update_data(reference=reference, count=1)
         await self.name(event, state)
 
     async def name(self, event, state) -> None:

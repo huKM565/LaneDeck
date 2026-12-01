@@ -224,12 +224,6 @@ class RelayManagerTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "403"):
                 await self.manager.room_reference("jitsi", "https://meet.example")
 
-    async def test_salutejazz_reference_is_validated_without_generation(self):
-        self.assertEqual(await self.manager.room_reference("salutejazz", " abcd:passw1 "), "abcd:passw1")
-        for invalid in (None, "", "sh:passw1", "abcd:ps1", "ab cd:passw1", "abcd:", ":passw1", "ABCD:passw1", "abcd passw1"):
-            with self.assertRaises(ValueError):
-                await self.manager.room_reference("salutejazz", invalid)
-
     async def test_bonding_enables_both_configured_loopback_services(self):
         await self.manager.start_bonding()
         self.assertEqual(await self.manager.unit_state("olcrtc-xray.service"), "active")

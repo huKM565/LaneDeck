@@ -17,8 +17,8 @@ from .models import Room, Traffic
 from .service import human_bytes
 
 PAGE_SIZE = 6
-PLATFORMS = {"jitsi": "Mamba / Jitsi", "vkcalls": "VK Calls", "salutejazz": "SaluteJazz"}
-PLATFORM_SHORT = {"jitsi": "Mamba", "vkcalls": "VK", "salutejazz": "SaluteJazz"}
+PLATFORMS = {"jitsi": "Mamba / Jitsi", "vkcalls": "VK Calls"}
+PLATFORM_SHORT = {"jitsi": "Mamba", "vkcalls": "VK"}
 COMMANDS = ("start", "rooms", "help", "cancel")
 Item = TypeVar("Item")
 
@@ -35,7 +35,6 @@ class RoomSetup(StatesGroup):
     count = State()
     instance = State()
     vk_link = State()
-    jazz_link = State()
     name = State()
     review = State()
     creating = State()
