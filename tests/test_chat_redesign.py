@@ -82,10 +82,11 @@ def test_room_list_shows_everything_and_filters_by_platform(service):
         assert "Комнаты" in last(chat).text
         labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
         assert "jitsi room" in labels and "vkcalls room" in labels
+        assert "Все" not in " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
         await chat.click("VK · 2")
         labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
-        assert "vkcalls room" in labels and "jitsi room" not in labels
-        await chat.click("Все · 5")
+        assert "vkcalls room" in labels and "jitsi room" not in labels and "✳️" in labels
+        await chat.click("VK · 2")
         labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
         assert "jitsi room" in labels and "vkcalls room" in labels
     asyncio.run(scenario())

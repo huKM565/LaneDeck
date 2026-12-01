@@ -110,7 +110,7 @@ class TelegramUI:
 
         actions = {
             self.main_action: ("home", "rooms", "keys", "revoked", "keys_tools", "status", "server_more", "archive", "room_add", "key_new"),
-            self.room_action: ("room", "check", "start", "stop", "delete", "rooms_page", "room_filter", "pick", "pick_mode",
+            self.room_action: ("room", "check", "start", "stop", "delete", "rooms_page", "room_filter", "rooms_back", "pick", "pick_mode",
                                "batch_start", "batch_stop", "batch_delete", "batch_rename", "rename_cancel"),
             self.key_action: ("key", "key_more", "key_details", "key_retry", "download", "edit", "revoke"),
             self.confirm_action: ("confirm", "discard"),
@@ -217,10 +217,9 @@ class TelegramUI:
                 rows.append([button(f"{room_state(room).split()[0]} {self.room_label(room)}", "room", room.id, page)])
         rows.append(navigation("rooms_page", page, pages, target))
         await state.update_data(rooms_view=self._filter_target(platform))
-        filters = [button(f"Все · {len(rooms)}", "room_filter", 0)] if platform is not None else []
-        filters += [button((("✳️ " if platform == key else "") + f"{PLATFORM_SHORT[key]} · "
-                            f"{sum(room.platform == key for room in rooms)}"), "room_filter", index + 1)
-                    for index, key in enumerate(PLATFORMS)]
+        filters = [button((("✳️ " if platform == key else "") + f"{PLATFORM_SHORT[key]} · "
+                           f"{sum(room.platform == key for room in rooms)}"), "room_filter", index + 1)
+                   for index, key in enumerate(PLATFORMS) if key in {room.platform for room in rooms}]
         rows.append(filters)
         if picked:
             batch = [button(f"▶️ {len(picked)}", "batch_start", target),
@@ -246,7 +245,7 @@ class TelegramUI:
         if room.last_error:
             lines.append(f"⚠️ {escape(short(room.last_error, 700))}")
         target = list(PLATFORMS).index(room.platform) + 1 if back_target is None else back_target
-        rows = [[button("← К комнатам", "room_filter", target, page)]]
+        rows = [[button("← К комнатам", "rooms_back", target, page)]]
         if not room.deleted:
             label, action = ("⏸ Остановить", "stop") if room.running else ("▶️ Запустить", "start")
             rows[:0] = [
@@ -257,8 +256,11 @@ class TelegramUI:
 
     async def room_action(self, event: CallbackQuery, callback_data: Action, state: FSMContext) -> None:
         action = callback_data.name
-        if action in ("room_filter", "rooms_page"):
-            await self.rooms(event, callback_data.page, self._platform_by_target(callback_data.target), state)
+        if action in ("room_filter", "rooms_page", "rooms_back"):
+            platform = self._platform_by_target(callback_data.target)
+            if action == "room_filter" and platform is not None and callback_data.target == (await state.get_data()).get("rooms_view", 0):
+                platform = None
+            await self.rooms(event, callback_data.page, platform, state)
             return
         if action == "pick_mode":
             view = (await state.get_data()).get("rooms_view", 0)
