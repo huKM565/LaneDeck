@@ -144,3 +144,7 @@ def instance_tag(reference: str) -> str:
     if len(parts) > 1:
         parts = parts[:-1]
     return (parts[0].title() if parts and parts[0] else "Jitsi")
+
+
+def room_tag(room) -> str:
+    return instance_tag(room.room_ref) if room.platform == "jitsi" else PLATFORM_SHORT.get(room.platform, room.platform)

@@ -43,14 +43,14 @@ def test_key_group_selection_survives_back_navigation(service):
         rooms = await add_rooms(service)
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        assert "Jitsi" in " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
+        assert "Example" in " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
         assert "jitsi room" not in last(chat).text
-        await chat.click("Jitsi")
+        await chat.click("Example")
         await chat.click("Далее")
         await chat.message("Смешанный")
         await chat.click("Назад")
         await chat.click("Назад")
-        assert any(button.text.startswith("✅") and "Jitsi" in button.text
+        assert any(button.text.startswith("✅") and "Example" in button.text
                    for row in last(chat).reply_markup.inline_keyboard for button in row)
         await chat.click("Далее")
         await chat.click("Создать ключ")
@@ -152,7 +152,7 @@ def test_returning_to_groups_recovers_if_a_selected_room_was_deleted(service):
         rooms = await add_rooms(service)
         await chat.open("Ключи")
         await chat.click("Создать ключ")
-        await chat.click("Jitsi")
+        await chat.click("Example")
         await chat.click("Далее")
         await chat.message("Телефон")
         review = last(chat)

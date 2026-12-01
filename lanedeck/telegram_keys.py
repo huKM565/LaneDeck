@@ -8,9 +8,9 @@ from aiogram.types import CallbackQuery, Message
 
 from .service import clean_name
 from .telegram_common import (
-    PLATFORMS,
     Action,
     KeySetup,
+    room_tag,
     button,
     navigation,
     paginate,
@@ -42,6 +42,17 @@ class KeyWizard:
                      button("Отмена", "kw_cancel", token=data["token"])])
         return rows
 
+    def groups(self) -> list[tuple[str, set[int]]]:
+        order: list[str] = []
+        ids_by_tag: dict[str, set[int]] = {}
+        for room in self.service.list_rooms():
+            tag = room_tag(room)
+            if tag not in ids_by_tag:
+                ids_by_tag[tag] = set()
+                order.append(tag)
+            ids_by_tag[tag].add(room.id)
+        return [(tag, ids_by_tag[tag]) for tag in order]
+
     async def providers(self, event, state: FSMContext) -> None:
         await state.set_state(KeySetup.providers)
         data = await state.get_data()
@@ -50,13 +61,10 @@ class KeyWizard:
         if selected != set(data["selected"]):
             await state.update_data(selected=sorted(selected))
         rows = []
-        for index, (platform, label) in enumerate(PLATFORMS.items()):
-            ids = {room.id for room in rooms if room.platform == platform}
-            if not ids:
-                continue
+        for index, (tag, ids) in enumerate(self.groups()):
             count = len(ids & selected)
             icon = "✅" if count == len(ids) else "◐" if count else "▫️"
-            rows.append([button(f"{icon} {label} · {count}/{len(ids)}", "kw_group", index, token=data["token"])])
+            rows.append([button(f"{icon} {tag} · {count}/{len(ids)}", "kw_group", index, token=data["token"])])
         if rows:
             rows.append([button("Выбрать отдельные комнаты", "kw_details", token=data["token"])])
             text = "🎥 <b>Комнаты MeetPipe</b>\n\nВыберите площадки целиком или настройте отдельные комнаты."
@@ -68,9 +76,8 @@ class KeyWizard:
     async def details(self, event, state: FSMContext) -> None:
         await state.set_state(KeySetup.details)
         data = await state.get_data()
-        existing = {room.platform for room in self.service.list_rooms()}
-        rows = [[button(label, "kw_provider", index, token=data["token"])]
-                for index, (platform, label) in enumerate(PLATFORMS.items()) if platform in existing]
+        rows = [[button(tag, "kw_provider", index, token=data["token"])]
+                for index, (tag, _) in enumerate(self.groups())]
         await render(event, "🎥 <b>Отдельные комнаты</b>\n\nКакую площадку настроить?",
                      rows + self.controls(data, KeySetup.details))
 
@@ -78,7 +85,7 @@ class KeyWizard:
         await state.set_state(KeySetup.rooms)
         data = await state.get_data()
         available = self.service.list_rooms()
-        rooms = [room for room in available if room.platform == data["platform"]]
+        rooms = [room for room in available if room_tag(room) == data["group"]]
         selected = set(data["selected"]) & {room.id for room in available}
         if selected != set(data["selected"]):
             await state.update_data(selected=sorted(selected))
@@ -91,7 +98,7 @@ class KeyWizard:
         rows.append([button("Готово", "kw_groups", token=data["token"])])
         rows += self.controls(data, KeySetup.rooms)
         count = sum(room.id in selected for room in rooms)
-        await render(event, f"🎥 <b>{escape(PLATFORMS[data['platform']])}</b>\nВыбрано комнат: <b>{count} из {len(rooms)}</b>.", rows)
+        await render(event, f"🎥 <b>{escape(data['group'])}</b>\nВыбрано комнат: <b>{count} из {len(rooms)}</b>.", rows)
 
     async def advance(self, event, state: FSMContext) -> None:
         data = await state.get_data()
@@ -124,10 +131,12 @@ class KeyWizard:
         selection = self.selection(data)
         lines = ["🔑 <b>Проверьте ключ</b>", f"Имя: <b>{escape(data['key_name'])}</b>"]
         selected = set(selection["selected"])
-        for platform, label in PLATFORMS.items():
-            count = sum(room.platform == platform and room.id in selected for room in self.service.list_rooms())
-            if count:
-                lines.append(f"✓ {label} · комнат: {count}")
+        counts: dict[str, int] = {}
+        for room in self.service.list_rooms():
+            if room.id in selected:
+                counts[room_tag(room)] = counts.get(room_tag(room), 0) + 1
+        for tag in [tag for tag, _ in self.groups() if tag in counts]:
+            lines.append(f"✓ {tag} · комнат: {counts[tag]}")
         label = "Сохранить изменения" if data["key_id"] is not None else "Создать ключ"
         rows = [[button(label, "kw_confirm", token=data["token"])]] + self.controls(data, KeySetup.review)
         await render(event, "\n\n".join(lines), rows)
@@ -208,20 +217,22 @@ class KeyWizard:
         elif action == "kw_groups":
             await self.providers(event, state)
         elif action == "kw_provider":
-            if not 0 <= callback_data.target < len(PLATFORMS):
+            groups = self.groups()
+            if not 0 <= callback_data.target < len(groups):
                 raise ValueError("Площадка недоступна.")
-            await state.update_data(platform=list(PLATFORMS)[callback_data.target])
+            await state.update_data(group=groups[callback_data.target][0])
             await self.rooms(event, state)
         elif action in ("kw_group", "kw_room", "kw_all", "kw_none", "kw_page"):
             selected = set(data["selected"])
             all_rooms = self.service.list_rooms()
             if action == "kw_group":
-                if not 0 <= callback_data.target < len(PLATFORMS):
+                groups = self.groups()
+                if not 0 <= callback_data.target < len(groups):
                     raise ValueError("Площадка недоступна.")
-                ids = {room.id for room in all_rooms if room.platform == list(PLATFORMS)[callback_data.target]}
+                ids = groups[callback_data.target][1]
                 selected = selected - ids if ids <= selected else selected | ids
             else:
-                ids = {room.id for room in all_rooms if room.platform == data["platform"]}
+                ids = {room.id for room in all_rooms if room_tag(room) == data["group"]}
                 if action == "kw_room" and callback_data.target in ids:
                     selected.symmetric_difference_update([callback_data.target])
                 elif action == "kw_all":

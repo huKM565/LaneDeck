@@ -210,7 +210,7 @@ def test_key_room_selection_preserves_changes_across_pages():
         await chat.open("Ключи")
         await chat.click("Создать ключ")
         await chat.click("Выбрать отдельные")
-        await chat.click("Jitsi")
+        await chat.click("Mamba")
         await chat.click("Выбрать все")
         await chat.click("Следующая")
         second_page = list(chat.session.messages.values())[-1]
