@@ -542,7 +542,7 @@ def test_telegram_command_menu_lists_main_sections():
     async def scenario():
         await configure_menu(chat.bot)
         request = next(method for method in chat.session.requests if isinstance(method, SetMyCommands))
-        assert [command.command for command in request.commands] == ['start', 'rooms', 'help', 'cancel']
+        assert [command.command for command in request.commands] == ['start', 'rooms', 'subs', 'help', 'cancel']
 
     asyncio.run(scenario())
 
