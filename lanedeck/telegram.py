@@ -217,7 +217,7 @@ class TelegramUI:
                 rows.append([button(f"{room_state(room).split()[0]} {self.room_label(room)}", "room", room.id, page)])
         rows.append(navigation("rooms_page", page, pages, target))
         await state.update_data(rooms_view=self._filter_target(platform))
-        filters = [button(("✳️ " if platform is None else "") + f"Все · {len(rooms)}", "room_filter", 0)]
+        filters = [button(f"Все · {len(rooms)}", "room_filter", 0)] if platform is not None else []
         filters += [button((("✳️ " if platform == key else "") + f"{PLATFORM_SHORT[key]} · "
                             f"{sum(room.platform == key for room in rooms)}"), "room_filter", index + 1)
                     for index, key in enumerate(PLATFORMS)]

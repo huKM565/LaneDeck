@@ -272,7 +272,7 @@ def test_back_from_room_card_returns_to_the_same_view(service):
         assert "📍" in last(chat).text
         await chat.click("← К комнатам")
         labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
-        assert "jitsi room" in labels and "vkcalls room" in labels and "✳️ Все · 5" in labels
+        assert "jitsi room" in labels and "vkcalls room" in labels and "Все" not in labels
         await chat.click("VK · 2")
         await chat.click("vkcalls room 1")
         await chat.click("← К комнатам")
