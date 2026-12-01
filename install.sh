@@ -343,7 +343,7 @@ if [ -n "$olcrtc_url$xray_url" ] && ! command -v curl >/dev/null; then
 fi
 
 stage_parent=$run_dir
-if findmnt -T "$stage_parent" -no OPTS-VALUE 2>/dev/null | grep -qE '\bnoexec\b'; then
+if findmnt -T "$stage_parent" -no OPTIONS 2>/dev/null | tr "," " " | grep -qw noexec; then
     stage_parent=/var/tmp/lanedeck
     install -d -m 0700 "$stage_parent"
 fi
