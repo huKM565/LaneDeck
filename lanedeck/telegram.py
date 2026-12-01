@@ -139,6 +139,8 @@ class TelegramUI:
                          "Все действия доступны кнопками ниже.", [[button("🏠 Меню", "home")]])
         elif command.command == "rooms":
             await self.rooms(event, 0, None, state)
+        elif command.command == "subs":
+            await self.send_file(event, self.service.subscriptions_bundle(), "lanedeck-all-keys.txt")
         else:
             await self.home(event)
 
@@ -607,6 +609,7 @@ async def configure_menu(bot: Bot) -> None:
     await bot.set_my_commands([
         BotCommand(command="start", description="🏠 Главное меню"),
         BotCommand(command="rooms", description="🎥 Комнаты"),
+        BotCommand(command="subs", description="📄 Все подписки одним файлом"),
         BotCommand(command="help", description="❔ Как пользоваться ботом"),
         BotCommand(command="cancel", description="✖️ Отменить текущее действие"),
     ])
