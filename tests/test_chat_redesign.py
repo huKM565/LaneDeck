@@ -261,3 +261,21 @@ def test_room_wizard_skips_platform_when_filter_is_active(service):
         await chat.click("Создать комнаты")
         assert [room.name for room in service.list_rooms()] == ["Эталон", "Дубль"]
     asyncio.run(scenario())
+
+
+def test_back_from_room_card_returns_to_the_same_view(service):
+    chat = OwnerChat(service)
+    async def scenario():
+        await add_rooms(service)
+        await chat.open("Комнаты")
+        await chat.click("jitsi room 1")
+        assert "📍" in last(chat).text
+        await chat.click("← К комнатам")
+        labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
+        assert "jitsi room" in labels and "vkcalls room" in labels and "✳️ Все · 5" in labels
+        await chat.click("VK · 2")
+        await chat.click("vkcalls room 1")
+        await chat.click("← К комнатам")
+        labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
+        assert "vkcalls room" in labels and "jitsi room" not in labels and "✳️ VK · 2" in labels
+    asyncio.run(scenario())

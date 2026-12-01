@@ -235,7 +235,7 @@ class TelegramUI:
         body = "Выберите комнату, отметьте ☑️ — появятся действия для пачки." if rooms else "Комнат пока нет. Добавьте первую."
         await render(event, f"🎥 <b>Комнаты</b>\n\n{body}", rows)
 
-    async def room_card(self, event: Message | CallbackQuery, room: Room, page: int = 0) -> None:
+    async def room_card(self, event: Message | CallbackQuery, room: Room, page: int = 0, back_target: int | None = None) -> None:
         traffic = self.service.room_traffic(room.id)
         lines = [
             f"🎥 <b>{escape(self.room_label(room))}</b>",
@@ -245,7 +245,7 @@ class TelegramUI:
         ]
         if room.last_error:
             lines.append(f"⚠️ {escape(short(room.last_error, 700))}")
-        target = list(PLATFORMS).index(room.platform) + 1
+        target = list(PLATFORMS).index(room.platform) + 1 if back_target is None else back_target
         rows = [[button("← К комнатам", "room_filter", target, page)]]
         if not room.deleted:
             label, action = ("⏸ Остановить", "stop") if room.running else ("▶️ Запустить", "start")
@@ -283,25 +283,27 @@ class TelegramUI:
             await self.rooms(event, 0, None, state)
             return
         picked = await self._picked(state)
+        view = (await state.get_data()).get("rooms_view", 0)
         await state.clear()
         await self._set_picked(state, picked)
+        await state.update_data(rooms_view=view)
         if action == "room":
-            await self.room_card(event, self.service.get_room(callback_data.target), callback_data.page)
+            await self.room_card(event, self.service.get_room(callback_data.target), callback_data.page, view)
             return
         room = self.service.get_room(callback_data.target)
         if action == "room":
-            await self.room_card(event, room, callback_data.page)
+            await self.room_card(event, room, callback_data.page, view)
         elif action == "check":
             room = await self.service.check_room(room.id)
-            await self.room_card(event, room, callback_data.page)
+            await self.room_card(event, room, callback_data.page, view)
         elif action in ("start", "stop"):
             running = action == "start"
             if room.running != running:
                 room = await self.service.change_room_state(room.id, running=running)
-            await self.room_card(event, room, callback_data.page)
+            await self.room_card(event, room, callback_data.page, view)
         elif action == "delete" and not room.deleted:
             text = f"🗑 <b>Удалить комнату «{escape(self.room_label(room))}»?</b>\n\nОна исчезнет из подписок всех ключей."
-            await self.ask_confirmation(event, text, "delete", target=room.id, page=callback_data.page)
+            await self.ask_confirmation(event, text, "delete", target=room.id, page=callback_data.page, view=view)
 
     @staticmethod
     def _platform_by_target(target: int) -> str | None:
@@ -485,11 +487,11 @@ class TelegramUI:
                      [[button("← Сервер", "status")]])
 
     async def ask_confirmation(self, event: CallbackQuery, text: str, operation: str,
-                               target: int = 0, page: int = 0, extra: list[int] | None = None) -> None:
+                               target: int = 0, page: int = 0, extra: list[int] | None = None, view: int = 0) -> None:
         self.confirmations = {token: record for token, record in getattr(self, "confirmations", {}).items()
                               if record["expires"] > time.monotonic()}
         token = token_hex(5)
-        self.confirmations[token] = {"operation": operation, "target": target, "page": page,
+        self.confirmations[token] = {"operation": operation, "target": target, "page": page, "view": view,
                                      "extra": extra or [], "expires": time.monotonic() + 900}
         await render(event, text, [[button("✅ Подтвердить", "confirm", token=token), button("↩️ Назад", "discard", token=token)]])
 
@@ -502,14 +504,13 @@ class TelegramUI:
             if operation == "revoke":
                 await self.key_card(event, target, page)
             else:
-                await self.room_card(event, self.service.get_room(target), page)
+                await self.room_card(event, self.service.get_room(target), page, record.get("view"))
         elif operation == "revoke":
             await self.service.revoke_key(target)
             await self.key_card(event, target, page)
         elif operation == "delete":
-            room = self.service.get_room(target)
             await self.service.delete_room(target)
-            await self.rooms(event, page, room.platform, state)
+            await self.rooms(event, page, self._platform_by_target(record.get("view", 0)), state)
         elif operation == "batch_delete":
             done, failed = 0, 0
             for room_id in record["extra"]:
