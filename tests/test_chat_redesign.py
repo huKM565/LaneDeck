@@ -280,3 +280,13 @@ def test_back_from_room_card_returns_to_the_same_view(service):
         labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
         assert "vkcalls room" in labels and "jitsi room" not in labels and "✳️ VK · 2" in labels
     asyncio.run(scenario())
+
+
+def test_room_list_labels_show_the_platform(service):
+    chat = OwnerChat(service)
+    async def scenario():
+        await add_rooms(service)
+        await chat.open("Комнаты")
+        labels = " ".join(button.text for row in last(chat).reply_markup.inline_keyboard for button in row)
+        assert "Mamba · jitsi room 1" in labels and "VK · vkcalls room 1" in labels
+    asyncio.run(scenario())

@@ -18,7 +18,7 @@ from .service import human_bytes
 
 PAGE_SIZE = 6
 PLATFORMS = {"jitsi": "Mamba / Jitsi", "vkcalls": "VK Calls", "salutejazz": "SaluteJazz"}
-PLATFORM_SHORT = {"jitsi": "Jitsi", "vkcalls": "VK", "salutejazz": "SaluteJazz"}
+PLATFORM_SHORT = {"jitsi": "Mamba", "vkcalls": "VK", "salutejazz": "SaluteJazz"}
 COMMANDS = ("start", "rooms", "help", "cancel")
 Item = TypeVar("Item")
 

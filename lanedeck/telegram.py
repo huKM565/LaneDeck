@@ -212,10 +212,11 @@ class TelegramUI:
         target = self._filter_target(platform)
         rows = []
         for room in current:
+            place = PLATFORM_SHORT.get(room.platform, room.platform)
             if picking:
-                rows.append([button(f"{'☑️' if room.id in picked else '▫️'} {self.room_label(room)}", "pick", room.id, page)])
+                rows.append([button(f"{'☑️' if room.id in picked else '▫️'} {place} · {self.room_label(room)}", "pick", room.id, page)])
             else:
-                rows.append([button(f"{room_state(room).split()[0]} {self.room_label(room)}", "room", room.id, page)])
+                rows.append([button(f"{room_state(room).split()[0]} {place} · {self.room_label(room)}", "room", room.id, page)])
         rows.append(navigation("rooms_page", page, pages, target))
         await state.update_data(rooms_view=self._filter_target(platform))
         filters = [button((("✳️ " if platform == key else "") + f"{PLATFORM_SHORT[key]} · "
