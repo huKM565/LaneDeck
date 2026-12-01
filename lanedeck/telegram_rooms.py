@@ -86,7 +86,8 @@ class RoomWizard:
         data = await state.get_data()
         rows = [[button(str(count), "rw_count", count, token=data["token"]) for count in choices]
                 for choices in ((1, 4, 8), (12, 16, 20))]
-        await render(event, "🎥 <b>Mamba / Jitsi</b>\n\nСколько комнат создать? Выберите число или напишите своё — от 1 до 20.",
+        place = instance_tag(data["reference"]) if data.get("reference") else "Jitsi"
+        await render(event, f"🎥 <b>{place}</b>\n\nСколько комнат создать? Выберите число или напишите своё — от 1 до 20.",
                      rows + self.controls(data, RoomSetup.count))
 
     async def count_input(self, event, state) -> None:
