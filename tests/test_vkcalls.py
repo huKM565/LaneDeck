@@ -39,6 +39,9 @@ class FakeVkWorld:
         self.next_call = 0
         self.qr_statuses = [1, 2]
         self.qr_poll_index = 0
+        self.otp_validated = False
+        self.require_otp = False
+        self.expected_otp = "892510"
         self.expired_tokens: set[str] = set()
         self.active_access_token = "vk1.a.qr_initial_token"
         self.refreshed_access_token = "vk1.a.refreshed_token"
@@ -95,12 +98,22 @@ class FakeVkWorld:
             })
 
         if method == "auth.checkAuthCode":
+            if self.require_otp:
+                if self.otp_validated:
+                    return web.json_response({"response": {"status": 2, "super_app_token": "sat_123"}})
+                return web.json_response({"response": {"status": 5}})
             idx = min(self.qr_poll_index, len(self.qr_statuses) - 1)
             status = self.qr_statuses[idx]
             self.qr_poll_index += 1
             if status == 2:
                 return web.json_response({"response": {"status": 2, "super_app_token": "sat_123"}})
             return web.json_response({"response": {"status": status}})
+
+        if method == "auth.validateAuthCode":
+            if form.get("validation_code") == self.expected_otp:
+                self.otp_validated = True
+                return web.json_response({"response": {"status": 0}})
+            return web.json_response({"response": {"status": 1}})
 
         token = form.get("access_token", "")
         if token in self.expired_tokens:
@@ -407,6 +420,56 @@ class VkCallsTests(unittest.IsolatedAsyncioTestCase):
                 await chat.click("Создать комнаты")
                 refs = {r.room_ref for r in service.list_rooms() if r.platform == "vkcalls"}
                 self.assertIn("https://vk.ru/call/join/manual1", refs)
+            finally:
+                store.close()
+
+    async def test_telegram_qr_otp_code_validation(self) -> None:
+        self.world.require_otp = True
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = make_settings(root)
+            store = Store(settings.db_path)
+            try:
+                relay = FakeUnitRelay(settings, self.world.client())
+                service = Service(settings, store, relay)
+                chat = OwnerChat(service)
+                wizard = None
+                from lanedeck.telegram_rooms import RoomWizard
+                for handler in chat.dispatcher.sub_routers[0].callback_query.handlers:
+                    bound = getattr(handler.callback, "__self__", None)
+                    if isinstance(bound, RoomWizard):
+                        wizard = bound
+                        break
+                assert wizard is not None
+                wizard.qr_poll_interval = 0.01
+
+                await chat.message("/rooms")
+                await chat.click("➕ Добавить комнаты")
+                await chat.click("VK Calls")
+                await chat.click("📱 Войти по QR-коду")
+
+                for _ in range(100):
+                    captions = [m.caption or "" for m in chat.session.messages.values() if m.photo]
+                    if captions and "Введите код подтверждения из приложения VK" in captions[-1]:
+                        break
+                    await asyncio.sleep(0.02)
+
+                captions = [m.caption or "" for m in chat.session.messages.values() if m.photo]
+                self.assertIn("Введите код подтверждения из приложения VK", captions[-1])
+
+                await chat.message("111111")
+                self.assertIn("Неверный код", list(chat.session.messages.values())[-1].text)
+                self.assertFalse(service.can_auto_create_vk())
+
+                await chat.message("892510")
+                for _ in range(100):
+                    if service.can_auto_create_vk() and "Сколько комнат сгенерировать" in (list(chat.session.messages.values())[-1].text or ""):
+                        break
+                    await asyncio.sleep(0.02)
+
+                self.assertTrue(self.world.otp_validated)
+                self.assertTrue(service.can_auto_create_vk())
+                self.assertIn("Сколько комнат сгенерировать", list(chat.session.messages.values())[-1].text)
             finally:
                 store.close()
 

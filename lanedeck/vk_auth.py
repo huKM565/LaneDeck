@@ -198,6 +198,21 @@ class VkClient:
             )
             return resp if isinstance(resp, dict) else {}
 
+    async def validate_qr_code(self, anonymous_token: str, auth_hash: str, validation_code: str) -> int:
+        async with aiohttp.ClientSession(timeout=self._client_timeout()) as session:
+            resp = await self._api(
+                session,
+                "auth.validateAuthCode",
+                {
+                    "auth_hash": auth_hash,
+                    "validation_code": validation_code,
+                    "access_token": anonymous_token,
+                    "anonymous_token": anonymous_token,
+                    "client_id": VK_APP_ID,
+                },
+            )
+            return int(resp.get("status", -1)) if isinstance(resp, dict) else -1
+
     async def exchange_super_app_token(self, super_app_token: str) -> tuple[str, dict[str, str]]:
         jar = aiohttp.CookieJar(unsafe=True)
         async with aiohttp.ClientSession(cookie_jar=jar, timeout=self._client_timeout()) as session:

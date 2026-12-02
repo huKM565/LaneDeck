@@ -106,9 +106,11 @@ class Service:
             return {"status": "declined"}
         if status == 4:
             return {"status": "expired"}
-        if status == 5 or resp.get("need_password"):
-            return {"status": "need_password"}
+        if status == 5:
+            return {"status": "need_otp"}
         if status == 2:
+            if resp.get("need_password"):
+                return {"status": "need_password"}
             if resp.get("super_app_token"):
                 access_token, cookies = await self.relay.vk_client.exchange_super_app_token(str(resp["super_app_token"]))
             elif resp.get("access_token"):
@@ -124,6 +126,14 @@ class Service:
             await self._refresh_vk_rooms()
             return {"status": "approved", "auth": auth}
         return {"status": "waiting"}
+
+    async def validate_vk_qr_code(self, anonymous_token: str, auth_hash: str, code: str) -> str:
+        status = await self.relay.vk_client.validate_qr_code(anonymous_token, auth_hash, code)
+        if status == 0:
+            return "ok"
+        if status == 1:
+            return "incorrect"
+        return "expired"
 
     async def set_vk_token(self, raw: str) -> dict:
         auth = await self.relay.vk_client.parse_manual_token(raw, existing_auth=self.store.vk_auth())

@@ -46,6 +46,7 @@ class RoomWizard:
         self.ui = ui
         self.service = ui.service
         self._qr_tasks: dict[int, asyncio.Task] = {}
+        self._qr_wake: dict[int, asyncio.Event] = {}
         self.qr_poll_interval = 3.0
 
     def register(self, router) -> None:
@@ -75,6 +76,7 @@ class RoomWizard:
         return getter() if callable(getter) else None
 
     def _cancel_qr_task(self, chat_id: int) -> None:
+        self._qr_wake.pop(chat_id, None)
         task = self._qr_tasks.pop(chat_id, None)
         if task is not None and not task.done():
             task.cancel()
@@ -227,7 +229,7 @@ class RoomWizard:
         data = await state.get_data()
         qr = await self.service.start_vk_qr()
         await state.set_state(RoomSetup.vk_qr)
-        await state.update_data(vk_qr_hash=qr["auth_hash"])
+        await state.update_data(vk_qr_hash=qr["auth_hash"], vk_qr_anon=qr["anonymous_token"])
         caption = (
             "📱 <b>Отсканируйте QR-код в приложении VK</b> или откройте ссылку на телефоне и подтвердите вход:\n"
             f"{escape(qr['auth_url'])}\n\n"
@@ -243,19 +245,24 @@ class RoomWizard:
             parse_mode="HTML",
             reply_markup=markup,
         )
+        wake = asyncio.Event()
+        self._qr_wake[chat_id] = wake
         self._qr_tasks[chat_id] = asyncio.create_task(
-            self._poll_vk_qr(bot, sent.chat.id, sent.message_id, state, data["token"], qr),
+            self._poll_vk_qr(bot, sent.chat.id, sent.message_id, state, data["token"], qr, wake),
         )
 
-    async def _poll_vk_qr(self, bot, chat_id: int, message_id: int, state, token: str, qr: dict) -> None:
+    async def _poll_vk_qr(self, bot, chat_id: int, message_id: int, state, token: str, qr: dict, wake: asyncio.Event) -> None:
         deadline = asyncio.get_running_loop().time() + min(int(qr.get("expires_in") or 300), 300)
         opened_notified = False
+        otp_notified = False
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [button("🔄 Обновить QR", "rw_vk_qr", token=token), button("Отмена", "rw_cancel", token=token)],
         ])
         try:
             while asyncio.get_running_loop().time() < deadline:
-                await asyncio.sleep(self.qr_poll_interval)
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(wake.wait(), timeout=self.qr_poll_interval)
+                wake.clear()
                 if await state.get_state() != RoomSetup.vk_qr.state:
                     return
                 if (await state.get_data()).get("vk_qr_hash") != qr["auth_hash"]:
@@ -266,13 +273,23 @@ class RoomWizard:
                 if (await state.get_data()).get("vk_qr_hash") != qr["auth_hash"]:
                     return
                 status = result.get("status")
-                if status == "opened" and not opened_notified:
+                if status == "opened" and not opened_notified and not otp_notified:
                     opened_notified = True
                     with suppress(TelegramAPIError):
                         await bot.edit_message_caption(
                             chat_id=chat_id,
                             message_id=message_id,
                             caption="📱 <b>QR отсканирован</b> — подтвердите вход в приложении VK.",
+                            parse_mode="HTML",
+                            reply_markup=markup,
+                        )
+                elif status == "need_otp" and not otp_notified:
+                    otp_notified = True
+                    with suppress(TelegramAPIError):
+                        await bot.edit_message_caption(
+                            chat_id=chat_id,
+                            message_id=message_id,
+                            caption="🔢 <b>Введите код подтверждения из приложения VK</b> сообщением в этот чат.",
                             parse_mode="HTML",
                             reply_markup=markup,
                         )
@@ -329,6 +346,30 @@ class RoomWizard:
         finally:
             if self._qr_tasks.get(chat_id) is asyncio.current_task():
                 self._qr_tasks.pop(chat_id, None)
+            if self._qr_wake.get(chat_id) is wake:
+                self._qr_wake.pop(chat_id, None)
+
+    async def vk_qr_code_input(self, event, state) -> None:
+        code = "".join(ch for ch in (event.text or "") if ch.isdigit())
+        with suppress(TelegramAPIError):
+            await event.delete()
+        if not 4 <= len(code) <= 8:
+            raise ValueError("Пришлите цифровой код подтверждения из приложения VK.")
+        data = await state.get_data()
+        anon = str(data.get("vk_qr_anon") or "")
+        auth_hash = str(data.get("vk_qr_hash") or "")
+        if not anon or not auth_hash:
+            raise ValueError("Сессия QR истекла. Нажмите «Обновить QR».")
+        outcome = await self.service.validate_vk_qr_code(anon, auth_hash, code)
+        if outcome == "ok":
+            wake = self._qr_wake.get(self._chat_id(event))
+            if wake is not None:
+                wake.set()
+            await origin_message(event).answer("⏳ Код принят, завершаю вход…", parse_mode=None)
+        elif outcome == "incorrect":
+            raise ValueError("Неверный код. Проверьте цифры в приложении VK и отправьте снова.")
+        else:
+            raise ValueError("Сессия QR истекла. Нажмите «Обновить QR».")
 
     async def vk_token(self, event, state) -> None:
         self._cancel_qr_task(self._chat_id(event))
