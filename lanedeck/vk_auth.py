@@ -17,10 +17,33 @@ VK_APP_ID = "7879029"
 VK_API_VERSION = "5.276"
 VK_CALLS_API_VERSION = "5.199"
 OK_APP_KEY = "CGMMEJLGDIHBABABA"
-RELAY_GROUP_TITLE = "LaneDeck Relay"
-HELPER_GROUP_TITLE = "LaneDeck Relay 2"
 VK_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 VK_CALL_PATH = re.compile(r"/call/join/([A-Za-z0-9_-]+)/?")
+_GROUP_WORDS = (
+    "Заметки",
+    "Черновики",
+    "Архив",
+    "Материалы",
+    "Ссылки",
+    "Идеи",
+    "Документы",
+    "Файлы",
+    "Записи",
+    "Библиотека",
+    "Планы",
+    "Конспекты",
+    "Закладки",
+    "Дневник",
+)
+
+
+def random_group_title(exclude: set[str] | None = None) -> str:
+    blocked = exclude or set()
+    for _ in range(32):
+        title = f"{secrets.choice(_GROUP_WORDS)} {secrets.randbelow(900) + 100}"
+        if title not in blocked:
+            return title
+    return f"{secrets.choice(_GROUP_WORDS)} {secrets.token_hex(2)}"
 
 
 class VkError(RuntimeError):
@@ -146,7 +169,7 @@ class VkClient:
                 {
                     "anonymous_token": anonymous_token,
                     "client_id": VK_APP_ID,
-                    "device_name": "LaneDeck",
+                    "device_name": "Chrome Linux",
                     "auth_code_flow": "0",
                 },
             )
@@ -233,7 +256,13 @@ class VkClient:
             raise VkError("VK отклонил сохранённую сессию. Войдите в VK заново.")
         return access_token, merged
 
-    async def setup_account(self, access_token: str, cookies: dict[str, str] | None = None) -> dict:
+    async def setup_account(
+        self,
+        access_token: str,
+        cookies: dict[str, str] | None = None,
+        *,
+        existing_auth: dict | None = None,
+    ) -> dict:
         async with aiohttp.ClientSession(timeout=self._client_timeout()) as session:
             users = await self._api(session, "users.get", {"access_token": access_token})
             if not isinstance(users, list) or not users or not isinstance(users[0], dict):
@@ -247,11 +276,19 @@ class VkClient:
                 {"access_token": access_token, "filter": "admin", "extended": "1"},
             )
             items = groups_resp.get("items", []) if isinstance(groups_resp, dict) else []
+            admin_by_id = {
+                int(item["id"]): str(item.get("name") or "")
+                for item in items
+                if isinstance(item, dict) and item.get("id")
+            }
+            used_titles = set(admin_by_id.values())
+            same_user = isinstance(existing_auth, dict) and int(existing_auth.get("user_id") or 0) == user_id
 
-            async def find_or_create(title: str, *, required: bool, exclude_id: int = 0) -> tuple[int, bool]:
-                for item in items:
-                    if isinstance(item, dict) and item.get("name") == title:
-                        return int(item["id"]), False
+            async def reuse_or_create(existing_gid: int, *, required: bool, exclude_id: int = 0) -> tuple[int, str, bool]:
+                if same_user and existing_gid > 0 and existing_gid != exclude_id and existing_gid in admin_by_id:
+                    return existing_gid, admin_by_id[existing_gid], False
+                title = random_group_title(used_titles)
+                used_titles.add(title)
                 try:
                     created = await self._api(
                         session,
@@ -267,27 +304,32 @@ class VkClient:
                             "groups.edit",
                             {"access_token": access_token, "group_id": str(gid), "access": "2"},
                         )
-                    return gid, True
+                    return gid, title, True
                 except VkError:
                     if required:
                         raise
-                    for item in items:
-                        if isinstance(item, dict) and int(item.get("id") or 0) != exclude_id:
-                            return int(item["id"]), False
-                    return 0, False
+                    for gid, name in admin_by_id.items():
+                        if gid != exclude_id:
+                            return gid, name, False
+                    return 0, "", False
 
-            server_group_id, created_server = await find_or_create(RELAY_GROUP_TITLE, required=True)
-            helper_group_id, created_helper = await find_or_create(
-                HELPER_GROUP_TITLE,
+            prev_server_gid = int(existing_auth.get("server_group_id") or 0) if same_user else 0
+            prev_helper_gid = int(existing_auth.get("helper_group_id") or 0) if same_user else 0
+            server_group_id, server_group_title, created_server = await reuse_or_create(
+                prev_server_gid,
+                required=True,
+            )
+            helper_group_id, helper_group_title, created_helper = await reuse_or_create(
+                prev_helper_gid,
                 required=False,
                 exclude_id=server_group_id,
             )
 
             created_groups: list[dict[str, int | str]] = []
             if created_server:
-                created_groups.append({"id": server_group_id, "title": RELAY_GROUP_TITLE})
+                created_groups.append({"id": server_group_id, "title": server_group_title})
             if created_helper and helper_group_id > 0:
-                created_groups.append({"id": helper_group_id, "title": HELPER_GROUP_TITLE})
+                created_groups.append({"id": helper_group_id, "title": helper_group_title})
 
             user_call = await self._api(
                 session,
@@ -319,21 +361,21 @@ class VkClient:
                 "access_token": access_token,
                 "cookies": dict(cookies or {}),
                 "server_group_id": server_group_id,
-                "server_group_title": RELAY_GROUP_TITLE,
+                "server_group_title": server_group_title,
                 "helper_group_id": helper_group_id,
-                "helper_group_title": HELPER_GROUP_TITLE if helper_group_id else "",
+                "helper_group_title": helper_group_title if helper_group_id else "",
                 "created_groups": created_groups,
                 "server_token": f"cuid:{user_id}:{server_call_token}",
                 "user_call_token": user_call_token,
                 "helper_call_token": helper_call_token,
             }
 
-    async def parse_manual_token(self, raw: str) -> dict:
+    async def parse_manual_token(self, raw: str, *, existing_auth: dict | None = None) -> dict:
         token = (raw or "").strip()
         if not token or any(ord(char) < 32 or ord(char) == 127 or char.isspace() for char in token):
             raise ValueError("Токен должен быть одной строкой без пробелов.")
         if token.startswith(("vk1.", "vk2.")):
-            return await self.setup_account(token, {})
+            return await self.setup_account(token, {}, existing_auth=existing_auth)
         if token.startswith(("cuid:", "$", "An_")):
             return {
                 "user_id": 0,

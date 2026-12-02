@@ -115,14 +115,18 @@ class Service:
                 access_token, cookies = str(resp["access_token"]), {}
             else:
                 raise RuntimeError("VK не вернул токен после подтверждения QR.")
-            auth = await self.relay.vk_client.setup_account(access_token, cookies)
+            auth = await self.relay.vk_client.setup_account(
+                access_token,
+                cookies,
+                existing_auth=self.store.vk_auth(),
+            )
             self.store.set_vk_auth(auth)
             await self._refresh_vk_rooms()
             return {"status": "approved", "auth": auth}
         return {"status": "waiting"}
 
     async def set_vk_token(self, raw: str) -> dict:
-        auth = await self.relay.vk_client.parse_manual_token(raw)
+        auth = await self.relay.vk_client.parse_manual_token(raw, existing_auth=self.store.vk_auth())
         self.store.set_vk_auth(auth)
         await self._refresh_vk_rooms()
         return auth

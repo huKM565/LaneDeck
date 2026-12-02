@@ -13,7 +13,7 @@ from lanedeck.relay import RelayManager
 from lanedeck.service import Service
 from lanedeck.store import Store
 from lanedeck.subscriptions import render
-from lanedeck.vk_auth import HELPER_GROUP_TITLE, RELAY_GROUP_TITLE, VkClient
+from lanedeck.vk_auth import VkClient
 from tests.test_telegram import OwnerChat
 
 
@@ -252,7 +252,12 @@ class VkCallsTests(unittest.IsolatedAsyncioTestCase):
         auth = await client.setup_account(access_token, cookies)
         self.assertEqual(auth["server_group_id"], 900101)
         self.assertEqual(auth["helper_group_id"], 900102)
-        self.assertEqual([g["title"] for g in auth["created_groups"]], [RELAY_GROUP_TITLE, HELPER_GROUP_TITLE])
+        titles = [g["title"] for g in auth["created_groups"]]
+        self.assertEqual(len(titles), 2)
+        self.assertNotEqual(titles[0], titles[1])
+        self.assertTrue(all(title and "lanedeck" not in title.lower() and "relay" not in title.lower() for title in titles))
+        self.assertEqual(auth["server_group_title"], titles[0])
+        self.assertEqual(auth["helper_group_title"], titles[1])
         self.assertTrue(auth["server_token"].startswith("cuid:418779211:$call_g900101_"))
 
         create_calls = [params for method, params in self.world.api_calls if method == "groups.create"]
@@ -264,8 +269,10 @@ class VkCallsTests(unittest.IsolatedAsyncioTestCase):
         call_token_gids = [params.get("group_id") for method, params in self.world.api_calls if method == "messages.getCallToken"]
         self.assertEqual(call_token_gids, [None, "-900101", "-900102"])
 
-        reauth = await client.setup_account(access_token, cookies)
+        reauth = await client.setup_account(access_token, cookies, existing_auth=auth)
         self.assertEqual(reauth["created_groups"], [])
+        self.assertEqual(reauth["server_group_id"], 900101)
+        self.assertEqual(reauth["helper_group_id"], 900102)
         self.assertEqual(len([m for m, _ in self.world.api_calls if m == "groups.create"]), 2)
 
         self.world.expired_tokens.add(self.world.active_access_token)
@@ -348,8 +355,7 @@ class VkCallsTests(unittest.IsolatedAsyncioTestCase):
                 await chat.click("➕ Добавить комнаты")
                 await chat.click("VK Calls")
                 auth_prompt = list(chat.session.messages.values())[-1].text
-                self.assertIn("отдельная закрытая группа VK", auth_prompt)
-                self.assertIn("LaneDeck Relay", auth_prompt)
+                self.assertIn("случайными названиями", auth_prompt)
 
                 await chat.click("📱 Войти по QR-коду")
                 self.assertTrue(any(isinstance(req, SendPhoto) for req in chat.session.requests))
@@ -363,9 +369,15 @@ class VkCallsTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertTrue(service.can_auto_create_vk())
                 self.assertTrue(any(isinstance(req, DeleteMessage) for req in chat.session.requests))
+                info = service.vk_auth_info()
+                self.assertIsNotNone(info)
+                group_title = info["server_group_title"]
+                self.assertTrue(group_title)
+                self.assertNotIn("lanedeck", group_title.lower())
+                self.assertNotIn("relay", group_title.lower())
                 messages_text = "\n".join(m.text for m in chat.session.messages.values() if m.text)
                 self.assertIn("Созданы закрытые технические сообщества", messages_text)
-                self.assertIn("LaneDeck Relay", messages_text)
+                self.assertIn(group_title, messages_text)
                 self.assertIn("Сколько комнат сгенерировать", list(chat.session.messages.values())[-1].text)
 
                 await chat.message("2")

@@ -94,9 +94,10 @@ class RoomWizard:
             items = ", ".join(f"«{escape(str(item['title']))}» (id {int(item['id'])})" for item in created)
             return f"{header}\n\nСозданы закрытые технические сообщества: {items}."
         gid = int(auth.get("server_group_id") or 0)
-        title = str(auth.get("server_group_title") or "LaneDeck Relay")
+        title = str(auth.get("server_group_title") or "")
         if gid > 0:
-            return f"{header}\n\nИспользуется закрытое техническое сообщество «{escape(title)}» (id {gid})."
+            label = f"«{escape(title)}» (id {gid})" if title else f"id {gid}"
+            return f"{header}\n\nИспользуется закрытое техническое сообщество {label}."
         return f"{header}\n\nТокен релея сохранён."
 
     async def start(self, event, state, key_draft=None, platform_hint: str | None = None) -> None:
@@ -210,9 +211,8 @@ class RoomWizard:
             "🎥 <b>VK Calls — вход для сервера</b>\n\n"
             f"{status_line}"
             "Войдите в VK-аккаунт (лучше в отдельный технический, но подойдёт и личный — клиент и сервер не мешают друг другу).\n\n"
-            "⚠️ <b>После входа на этом аккаунте будет автоматически создана отдельная закрытая группа VK</b> "
-            "(«LaneDeck Relay» и вспомогательная «LaneDeck Relay 2») — они видны только вам и нужны, "
-            "чтобы сервер заходил в звонки и переводил комнаты в серверный режим."
+            "⚠️ <b>После входа на этом аккаунте будут автоматически созданы 2 закрытые группы VK со случайными названиями</b> — "
+            "они видны только вам и нужны, чтобы сервер заходил в звонки и переводил комнаты в серверный режим."
         )
         rows = [
             [button("📱 Войти по QR-коду", "rw_vk_qr", token=data["token"])],
@@ -231,7 +231,7 @@ class RoomWizard:
         caption = (
             "📱 <b>Отсканируйте QR-код в приложении VK</b> или откройте ссылку на телефоне и подтвердите вход:\n"
             f"{escape(qr['auth_url'])}\n\n"
-            "После подтверждения на аккаунте будет создана отдельная закрытая группа «LaneDeck Relay»."
+            "После подтверждения на аккаунте будут созданы 2 закрытые группы со случайными названиями."
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [button("🔄 Обновить QR", "rw_vk_qr", token=data["token"]), button("Отмена", "rw_cancel", token=data["token"])],
@@ -337,7 +337,7 @@ class RoomWizard:
         data = await state.get_data()
         text = (
             "🔑 <b>Токен VK Calls</b>\n\n"
-            "Пришлите токен <code>vk1.a…</code> (бот создаст на аккаунте отдельную закрытую группу «LaneDeck Relay» "
+            "Пришлите токен <code>vk1.a…</code> (бот создаст на аккаунте 2 закрытые группы со случайными названиями "
             "для работы релея) или готовый токен <code>cuid:&lt;user_id&gt;:$…</code>.\n\n"
             "Сообщение с токеном бот сразу удалит из чата."
         )
