@@ -1,3 +1,4 @@
+import json
 import os
 import secrets
 import sqlite3
@@ -137,6 +138,26 @@ class Store:
                 )
             else:
                 self.db.execute("DELETE FROM meta WHERE name = 'telemost_cookie'")
+
+    def vk_auth(self) -> dict | None:
+        row = self.db.execute("SELECT value FROM meta WHERE name = 'vk_auth'").fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(row[0])
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def set_vk_auth(self, value: dict | None) -> None:
+        with self.db:
+            if value:
+                self.db.execute(
+                    "INSERT INTO meta VALUES ('vk_auth', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                    (json.dumps(value, ensure_ascii=False),),
+                )
+            else:
+                self.db.execute("DELETE FROM meta WHERE name = 'vk_auth'")
 
     def rooms(self) -> list[Room]:
         return [to_room(row) for row in self.db.execute("SELECT * FROM rooms WHERE deleted = 0 ORDER BY id")]

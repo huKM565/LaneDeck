@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from aiogram import F
 from aiogram.exceptions import TelegramAPIError
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
 from .relay import VK_PATH, parse_telemost_url
 from .service import clean_name, memory_warning
@@ -29,6 +30,9 @@ LOG = logging.getLogger(__name__)
 STEPS = (
     RoomSetup.platform,
     RoomSetup.count,
+    RoomSetup.vk_auth,
+    RoomSetup.vk_qr,
+    RoomSetup.vk_token,
     RoomSetup.vk_link,
     RoomSetup.telemost_cookie,
     RoomSetup.telemost_link,
@@ -41,6 +45,8 @@ class RoomWizard:
     def __init__(self, ui):
         self.ui = ui
         self.service = ui.service
+        self._qr_tasks: dict[int, asyncio.Task] = {}
+        self.qr_poll_interval = 3.0
 
     def register(self, router) -> None:
         router.callback_query.register(self.action, Action.filter(F.name.startswith("rw_")))
@@ -53,7 +59,48 @@ class RoomWizard:
         checker = getattr(self.service, "has_telemost_cookie", None)
         return bool(checker()) if callable(checker) else False
 
+    def _supports_vk_auth(self) -> bool:
+        return callable(getattr(self.service, "has_vk_auth", None))
+
+    def _has_vk_auth(self) -> bool:
+        checker = getattr(self.service, "has_vk_auth", None)
+        return bool(checker()) if callable(checker) else False
+
+    def _can_auto_create_vk(self) -> bool:
+        checker = getattr(self.service, "can_auto_create_vk", None)
+        return bool(checker()) if callable(checker) else False
+
+    def _vk_auth_info(self) -> dict | None:
+        getter = getattr(self.service, "vk_auth_info", None)
+        return getter() if callable(getter) else None
+
+    def _cancel_qr_task(self, chat_id: int) -> None:
+        task = self._qr_tasks.pop(chat_id, None)
+        if task is not None and not task.done():
+            task.cancel()
+
+    @staticmethod
+    def _chat_id(event) -> int:
+        return origin_message(event).chat.id
+
+    @staticmethod
+    def _format_vk_groups_notice(auth: dict) -> str:
+        name = str(auth.get("user_name") or "").strip()
+        user_id = int(auth.get("user_id") or 0)
+        who = f"{escape(name)} (id {user_id})" if name and user_id else (f"id {user_id}" if user_id else "")
+        header = "✅ <b>Вход в VK выполнен</b>" + (f" ({who})." if who else ".")
+        created = auth.get("created_groups") or []
+        if created:
+            items = ", ".join(f"«{escape(str(item['title']))}» (id {int(item['id'])})" for item in created)
+            return f"{header}\n\nСозданы закрытые технические сообщества: {items}."
+        gid = int(auth.get("server_group_id") or 0)
+        title = str(auth.get("server_group_title") or "LaneDeck Relay")
+        if gid > 0:
+            return f"{header}\n\nИспользуется закрытое техническое сообщество «{escape(title)}» (id {gid})."
+        return f"{header}\n\nТокен релея сохранён."
+
     async def start(self, event, state, key_draft=None, platform_hint: str | None = None) -> None:
+        self._cancel_qr_task(self._chat_id(event))
         await self.ui.begin(state, RoomSetup.platform, key_draft=key_draft, name="", count=1, reference=None)
         options = self.options()
         if platform_hint in ("vkcalls", "telemost"):
@@ -72,6 +119,13 @@ class RoomWizard:
                 await self.count(event, state)
             else:
                 await self.telemost_cookie(event, state)
+        elif platform == "vkcalls" and self._supports_vk_auth():
+            if self._can_auto_create_vk():
+                await self.count(event, state)
+            elif self._has_vk_auth():
+                await self.links(event, state, platform)
+            else:
+                await self.vk_auth(event, state)
         else:
             await self.links(event, state, platform)
 
@@ -109,6 +163,12 @@ class RoomWizard:
                 button("🔗 Ссылки вручную", "rw_tm_links", token=data["token"]),
             ])
             text = "🎥 <b>Телемост</b>\n\nСколько комнат сгенерировать? Выберите число или напишите своё — от 1 до 20."
+        elif data.get("platform") == "vkcalls":
+            rows.append([
+                button("👤 Аккаунт VK", "rw_vk_auth", token=data["token"]),
+                button("🔗 Ссылки вручную", "rw_vk_links", token=data["token"]),
+            ])
+            text = "🎥 <b>VK Calls</b>\n\nСколько комнат сгенерировать? Выберите число или напишите своё — от 1 до 20."
         else:
             place = instance_tag(data["reference"]) if data.get("reference") else "Jitsi"
             text = f"🎥 <b>{place}</b>\n\nСколько комнат создать? Выберите число или напишите своё — от 1 до 20."
@@ -127,11 +187,174 @@ class RoomWizard:
         data = await state.get_data()
         if data.get("platform") == "jitsi" and not data.get("reference"):
             raise ValueError("В настройках сервера нет инстансов Jitsi.")
-        if data.get("platform") == "telemost":
+        if data.get("platform") in ("telemost", "vkcalls"):
             await state.update_data(count=count, reference=None)
         else:
             await state.update_data(count=count)
         await self.name(event, state)
+
+    async def vk_auth(self, event, state) -> None:
+        self._cancel_qr_task(self._chat_id(event))
+        step = RoomSetup.vk_auth
+        await state.set_state(step)
+        data = await state.get_data()
+        info = self._vk_auth_info()
+        status_line = ""
+        if info:
+            if info.get("server_group_id"):
+                who = escape(info["user_name"]) if info.get("user_name") else f"id {info['user_id']}"
+                status_line = f"Сейчас подключён: <b>{who}</b> · сообщество id {info['server_group_id']}.\n\n"
+            else:
+                status_line = "Сейчас сохранён ручной токен сервера.\n\n"
+        text = (
+            "🎥 <b>VK Calls — вход для сервера</b>\n\n"
+            f"{status_line}"
+            "Войдите в VK-аккаунт (лучше в отдельный технический, но подойдёт и личный — клиент и сервер не мешают друг другу).\n\n"
+            "⚠️ <b>После входа на этом аккаунте будет автоматически создана отдельная закрытая группа VK</b> "
+            "(«LaneDeck Relay» и вспомогательная «LaneDeck Relay 2») — они видны только вам и нужны, "
+            "чтобы сервер заходил в звонки и переводил комнаты в серверный режим."
+        )
+        rows = [
+            [button("📱 Войти по QR-коду", "rw_vk_qr", token=data["token"])],
+            [button("🔑 Вставить токен вручную", "rw_vk_token", token=data["token"])],
+            [button("🔗 Ссылки вручную", "rw_vk_links", token=data["token"])],
+        ]
+        await render(event, text, rows + self.controls(data, step))
+
+    async def vk_qr(self, event, state) -> None:
+        chat_id = self._chat_id(event)
+        self._cancel_qr_task(chat_id)
+        data = await state.get_data()
+        qr = await self.service.start_vk_qr()
+        await state.set_state(RoomSetup.vk_qr)
+        await state.update_data(vk_qr_hash=qr["auth_hash"])
+        caption = (
+            "📱 <b>Отсканируйте QR-код в приложении VK</b> или откройте ссылку на телефоне и подтвердите вход:\n"
+            f"{escape(qr['auth_url'])}\n\n"
+            "После подтверждения на аккаунте будет создана отдельная закрытая группа «LaneDeck Relay»."
+        )
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [button("🔄 Обновить QR", "rw_vk_qr", token=data["token"]), button("Отмена", "rw_cancel", token=data["token"])],
+        ])
+        bot = origin_message(event).bot
+        sent = await origin_message(event).answer_photo(
+            BufferedInputFile(qr["qr_png"], "vk-qr.png"),
+            caption=caption,
+            parse_mode="HTML",
+            reply_markup=markup,
+        )
+        self._qr_tasks[chat_id] = asyncio.create_task(
+            self._poll_vk_qr(bot, sent.chat.id, sent.message_id, state, data["token"], qr),
+        )
+
+    async def _poll_vk_qr(self, bot, chat_id: int, message_id: int, state, token: str, qr: dict) -> None:
+        deadline = asyncio.get_running_loop().time() + min(int(qr.get("expires_in") or 300), 300)
+        opened_notified = False
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [button("🔄 Обновить QR", "rw_vk_qr", token=token), button("Отмена", "rw_cancel", token=token)],
+        ])
+        try:
+            while asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(self.qr_poll_interval)
+                if await state.get_state() != RoomSetup.vk_qr.state:
+                    return
+                if (await state.get_data()).get("vk_qr_hash") != qr["auth_hash"]:
+                    return
+                result = await self.service.poll_vk_qr(qr["anonymous_token"], qr["auth_hash"])
+                if await state.get_state() != RoomSetup.vk_qr.state:
+                    return
+                if (await state.get_data()).get("vk_qr_hash") != qr["auth_hash"]:
+                    return
+                status = result.get("status")
+                if status == "opened" and not opened_notified:
+                    opened_notified = True
+                    with suppress(TelegramAPIError):
+                        await bot.edit_message_caption(
+                            chat_id=chat_id,
+                            message_id=message_id,
+                            caption="📱 <b>QR отсканирован</b> — подтвердите вход в приложении VK.",
+                            parse_mode="HTML",
+                            reply_markup=markup,
+                        )
+                elif status == "approved":
+                    with suppress(TelegramAPIError):
+                        await bot.delete_message(chat_id=chat_id, message_id=message_id)
+                    await state.update_data(reference=None)
+                    confirm = await bot.send_message(
+                        chat_id,
+                        self._format_vk_groups_notice(result["auth"]),
+                        parse_mode="HTML",
+                    )
+                    self._qr_tasks.pop(chat_id, None)
+                    await self.count(confirm, state)
+                    return
+                elif status in ("declined", "expired"):
+                    with suppress(TelegramAPIError):
+                        await bot.edit_message_caption(
+                            chat_id=chat_id,
+                            message_id=message_id,
+                            caption="⌛ Срок действия QR-кода истёк или вход отклонён. Запросите новый QR.",
+                            parse_mode=None,
+                            reply_markup=markup,
+                        )
+                    return
+                elif status == "need_password":
+                    retry_markup = InlineKeyboardMarkup(inline_keyboard=[
+                        [button("🔑 Вставить токен вручную", "rw_vk_token", token=token), button("Отмена", "rw_cancel", token=token)],
+                    ])
+                    with suppress(TelegramAPIError):
+                        await bot.edit_message_caption(
+                            chat_id=chat_id,
+                            message_id=message_id,
+                            caption="🔐 На аккаунте включён облачный пароль 2FA. Отключите его или вставьте токен vk1.a… вручную.",
+                            parse_mode=None,
+                            reply_markup=retry_markup,
+                        )
+                    return
+            with suppress(TelegramAPIError):
+                await bot.edit_message_caption(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    caption="⌛ Время ожидания QR-кода истекло. Нажмите «Обновить QR».",
+                    parse_mode=None,
+                    reply_markup=markup,
+                )
+        except asyncio.CancelledError:
+            return
+        except (RuntimeError, ValueError, OSError, TelegramAPIError) as exc:
+            LOG.warning("VK QR polling failed (%s)", type(exc).__name__)
+            reason = short(str(exc), 240) if isinstance(exc, (RuntimeError, ValueError)) else "Ошибка проверки QR-входа VK."
+            with suppress(TelegramAPIError):
+                await bot.send_message(chat_id, f"⚠️ {reason}", parse_mode=None)
+        finally:
+            if self._qr_tasks.get(chat_id) is asyncio.current_task():
+                self._qr_tasks.pop(chat_id, None)
+
+    async def vk_token(self, event, state) -> None:
+        self._cancel_qr_task(self._chat_id(event))
+        step = RoomSetup.vk_token
+        await state.set_state(step)
+        data = await state.get_data()
+        text = (
+            "🔑 <b>Токен VK Calls</b>\n\n"
+            "Пришлите токен <code>vk1.a…</code> (бот создаст на аккаунте отдельную закрытую группу «LaneDeck Relay» "
+            "для работы релея) или готовый токен <code>cuid:&lt;user_id&gt;:$…</code>.\n\n"
+            "Сообщение с токеном бот сразу удалит из чата."
+        )
+        rows = [[button("📱 Войти по QR-коду", "rw_vk_qr", token=data["token"])]]
+        await render(event, text, rows + self.controls(data, step))
+
+    async def vk_token_input(self, event, state) -> None:
+        raw = event.text
+        with suppress(TelegramAPIError):
+            await event.delete()
+        auth = await self.service.set_vk_token(raw)
+        await state.update_data(reference=None)
+        await origin_message(event).answer(self._format_vk_groups_notice(auth), parse_mode="HTML")
+        if self._can_auto_create_vk():
+            await self.count(event, state)
+        else:
+            await self.links(event, state, "vkcalls")
 
     async def links(self, event, state, platform: str) -> None:
         step = RoomSetup.vk_link
@@ -217,6 +440,7 @@ class RoomWizard:
         await render(event, text, [[button("Создать комнаты", "rw_create", token=data["token"])]] + self.controls(data, RoomSetup.review))
 
     async def leave(self, event, state, data) -> None:
+        self._cancel_qr_task(self._chat_id(event))
         await state.clear()
         if data.get("key_draft"):
             await self.ui.key_wizard.resume(event, state, data["key_draft"], created=[])
@@ -232,6 +456,8 @@ class RoomWizard:
             for index in range(data["count"]):
                 if index > 0 and data["platform"] == "telemost" and not data.get("reference"):
                     await asyncio.sleep(0.3)
+                elif index > 0 and data["platform"] == "vkcalls" and not data.get("reference"):
+                    await asyncio.sleep(0.5)
                 name = f"{data['name']}-{index + 1}" if data["name"] and data["count"] > 1 else data["name"]
                 reference = data["reference"][index] if isinstance(data["reference"], list) else data["reference"]
                 created.append(await self.service.create_room(name, data["platform"], reference))
@@ -283,6 +509,11 @@ class RoomWizard:
                     await self.telemost_links(event, state)
                 else:
                     await self.count(event, state)
+            elif current == RoomSetup.name.state and data["platform"] == "vkcalls":
+                if data.get("reference"):
+                    await self.links(event, state, data["platform"])
+                else:
+                    await self.count(event, state)
             elif current == RoomSetup.name.state:
                 await self.links(event, state, data["platform"])
             elif current == RoomSetup.telemost_cookie.state and self._has_telemost_cookie():
@@ -292,6 +523,17 @@ class RoomWizard:
                     await self.count(event, state)
                 else:
                     await self.telemost_cookie(event, state)
+            elif current in (RoomSetup.vk_qr.state, RoomSetup.vk_token.state):
+                await self.vk_auth(event, state)
+            elif current == RoomSetup.vk_link.state and self._supports_vk_auth():
+                if self._can_auto_create_vk():
+                    await self.count(event, state)
+                elif self._has_vk_auth():
+                    await self.platforms(event, state)
+                else:
+                    await self.vk_auth(event, state)
+            elif current == RoomSetup.vk_auth.state and self._can_auto_create_vk():
+                await self.count(event, state)
             else:
                 await self.platforms(event, state)
         elif action == "rw_platform":
@@ -308,6 +550,22 @@ class RoomWizard:
             if current not in (RoomSetup.count.state, RoomSetup.telemost_cookie.state) or data.get("platform") != "telemost":
                 raise ValueError("Кнопка устарела. Продолжите с текущего шага.")
             await self.telemost_links(event, state)
+        elif action == "rw_vk_auth":
+            if current != RoomSetup.count.state or data.get("platform") != "vkcalls":
+                raise ValueError("Кнопка устарела. Продолжите с текущего шага.")
+            await self.vk_auth(event, state)
+        elif action == "rw_vk_qr":
+            if current not in (RoomSetup.vk_auth.state, RoomSetup.vk_qr.state, RoomSetup.vk_token.state) or data.get("platform") != "vkcalls":
+                raise ValueError("Кнопка устарела. Продолжите с текущего шага.")
+            await self.vk_qr(event, state)
+        elif action == "rw_vk_token":
+            if current not in (RoomSetup.vk_auth.state, RoomSetup.vk_qr.state) or data.get("platform") != "vkcalls":
+                raise ValueError("Кнопка устарела. Продолжите с текущего шага.")
+            await self.vk_token(event, state)
+        elif action == "rw_vk_links":
+            if current not in (RoomSetup.vk_auth.state, RoomSetup.count.state) or data.get("platform") != "vkcalls":
+                raise ValueError("Кнопка устарела. Продолжите с текущего шага.")
+            await self.links(event, state, "vkcalls")
         elif action == "rw_count":
             await self.select_count(event, state, callback_data.target)
         elif action == "rw_default":

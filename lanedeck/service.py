@@ -71,6 +71,71 @@ class Service:
     def clear_telemost_cookie(self) -> None:
         self.store.set_telemost_cookie(None)
 
+    def has_vk_auth(self) -> bool:
+        return bool((self.store.vk_auth() or {}).get("server_token"))
+
+    def can_auto_create_vk(self) -> bool:
+        auth = self.store.vk_auth() or {}
+        return bool(auth.get("server_token") and (auth.get("access_token") or auth.get("cookies")))
+
+    def vk_auth_info(self) -> dict | None:
+        auth = self.store.vk_auth()
+        if not auth or not auth.get("server_token"):
+            return None
+        return {
+            "user_id": int(auth.get("user_id") or 0),
+            "user_name": str(auth.get("user_name") or ""),
+            "server_group_id": int(auth.get("server_group_id") or 0),
+            "server_group_title": str(auth.get("server_group_title") or ""),
+            "helper_group_id": int(auth.get("helper_group_id") or 0),
+            "helper_group_title": str(auth.get("helper_group_title") or ""),
+            "can_auto_create": self.can_auto_create_vk(),
+        }
+
+    async def start_vk_qr(self) -> dict:
+        return await self.relay.vk_client.start_qr_auth()
+
+    async def poll_vk_qr(self, anonymous_token: str, auth_hash: str) -> dict:
+        resp = await self.relay.vk_client.check_qr_auth(anonymous_token, auth_hash)
+        status = int(resp.get("status", -1))
+        if status == 0:
+            return {"status": "waiting"}
+        if status == 1:
+            return {"status": "opened"}
+        if status == 3:
+            return {"status": "declined"}
+        if status == 4:
+            return {"status": "expired"}
+        if status == 5 or resp.get("need_password"):
+            return {"status": "need_password"}
+        if status == 2:
+            if resp.get("super_app_token"):
+                access_token, cookies = await self.relay.vk_client.exchange_super_app_token(str(resp["super_app_token"]))
+            elif resp.get("access_token"):
+                access_token, cookies = str(resp["access_token"]), {}
+            else:
+                raise RuntimeError("VK не вернул токен после подтверждения QR.")
+            auth = await self.relay.vk_client.setup_account(access_token, cookies)
+            self.store.set_vk_auth(auth)
+            await self._refresh_vk_rooms()
+            return {"status": "approved", "auth": auth}
+        return {"status": "waiting"}
+
+    async def set_vk_token(self, raw: str) -> dict:
+        auth = await self.relay.vk_client.parse_manual_token(raw)
+        self.store.set_vk_auth(auth)
+        await self._refresh_vk_rooms()
+        return auth
+
+    def clear_vk_auth(self) -> None:
+        self.store.set_vk_auth(None)
+
+    async def _refresh_vk_rooms(self) -> None:
+        for room in self.store.rooms():
+            if room.platform == "vkcalls" and room.running and not room.deleted:
+                self.store.set_room_state(room.id, "start")
+                await self._reconcile_room(room.id)
+
     async def create_room(self, name: str, platform: str, reference: str | None) -> Room:
         name = clean_name(name)
         if platform not in PROVIDERS:
@@ -80,6 +145,13 @@ class Service:
             if not cookie:
                 raise ValueError("Сначала задайте куку Session_id для Телемоста.")
             room_ref = await self.relay.room_reference(platform, None, telemost_cookie=cookie)
+        elif platform == "vkcalls" and not (reference or "").strip():
+            auth = self.store.vk_auth()
+            if not auth or not (auth.get("access_token") or auth.get("cookies")):
+                raise ValueError("Сначала войдите в VK.")
+            room_ref, updated_auth = await self.relay.create_vk_room(auth)
+            if updated_auth != auth:
+                self.store.set_vk_auth(updated_auth)
         else:
             room_ref = await self.relay.room_reference(platform, reference)
         slug = f"{platform}-{secrets.token_hex(16)}"
@@ -125,11 +197,18 @@ class Service:
             return
         await self._start_bonding()
         operation = self.relay.create_room if action == "create" else self.relay.start_room
+        auth_token = (self.store.vk_auth() or {}).get("server_token") or None if room.platform == "vkcalls" else None
         try:
-            await operation(room, ring)
+            if auth_token:
+                await operation(room, ring, auth_token=auth_token)
+            else:
+                await operation(room, ring)
         except StatsPortConflict:
             room = self.store.update_port(room.id, self.relay.allocate_port(self.store.reserved_ports()))
-            await operation(room, ring)
+            if auth_token:
+                await operation(room, ring, auth_token=auth_token)
+            else:
+                await operation(room, ring)
 
     async def _reconcile_room(self, room_id: int) -> None:
         async with self._work, self._room_lock(room_id):

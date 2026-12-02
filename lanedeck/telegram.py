@@ -106,6 +106,7 @@ class TelegramUI:
         self.router.message.register(self.rename_input, RoomRename.waiting, plain_text)
         self.router.message.register(self.room_wizard.name_input, RoomSetup.name, plain_text)
         self.router.message.register(self.room_wizard.count_input, RoomSetup.count, plain_text)
+        self.router.message.register(self.room_wizard.vk_token_input, RoomSetup.vk_token, plain_text)
         self.router.message.register(self.room_wizard.vk_input, RoomSetup.vk_link, plain_text)
         self.router.message.register(self.room_wizard.telemost_cookie_input, RoomSetup.telemost_cookie, plain_text)
         self.router.message.register(self.room_wizard.telemost_link_input, RoomSetup.telemost_link, plain_text)

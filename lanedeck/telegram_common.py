@@ -34,6 +34,9 @@ class Action(CallbackData, prefix="ld"):
 class RoomSetup(StatesGroup):
     platform = State()
     count = State()
+    vk_auth = State()
+    vk_qr = State()
+    vk_token = State()
     vk_link = State()
     telemost_cookie = State()
     telemost_link = State()

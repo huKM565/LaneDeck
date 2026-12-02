@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .models import Room, Settings, key_tag
+from .vk_auth import VkClient, VkError, parse_vk_call_url
 
 LOOPBACK = "127.0.0.1"
 DNS = "1.1.1.1:53"
@@ -164,6 +165,7 @@ class RelayManager:
         telemost_host: str = TELEMOST_HOST,
         telemost_port: int | None = None,
         telemost_https: bool = True,
+        vk_client: VkClient | None = None,
     ):
         self.settings = settings
         self.systemctl = systemctl
@@ -174,6 +176,7 @@ class RelayManager:
         self.telemost_host = telemost_host
         self.telemost_port = telemost_port
         self.telemost_https = telemost_https
+        self.vk_client = vk_client or VkClient()
 
     def allocate_port(self, reserved: set[int]) -> int:
         unavailable = reserved | ({10000, 10002} if self.settings.bonding else set())
@@ -201,19 +204,7 @@ class RelayManager:
 
     async def room_reference(self, platform: str, reference: str | None, *, telemost_cookie: str | None = None) -> str:
         if platform == "vkcalls":
-            raw = (reference or "").strip()
-            try:
-                parsed = urlsplit(raw)
-            except ValueError:
-                raise ValueError("Укажите ссылку VK Calls вида https://vk.ru/call/join/…") from None
-            match = VK_PATH.fullmatch(parsed.path)
-            if (
-                parsed.scheme == "https" and parsed.netloc in {"vk.ru", "vk.com"}
-                and "?" not in raw and "#" not in raw and not any(char.isspace() for char in raw)
-                and match
-            ):
-                return f"https://{parsed.netloc}/call/join/{match[1]}"
-            raise ValueError("Укажите ссылку VK Calls вида https://vk.ru/call/join/…")
+            return parse_vk_call_url(reference or "")
         if platform == "telemost":
             if (reference or "").strip():
                 return parse_telemost_url(reference or "")
@@ -223,6 +214,12 @@ class RelayManager:
         if platform == "jitsi":
             return await self._jitsi_reference(reference)
         raise ValueError("Неизвестная платформа.")
+
+    async def create_vk_room(self, vk_auth: dict) -> tuple[str, dict]:
+        try:
+            return await self.vk_client.create_call_and_flip(vk_auth)
+        except VkError as exc:
+            raise RelayError(str(exc)) from None
 
     def _telemost_connection(self) -> HTTPConnection:
         if self.telemost_https:
@@ -336,9 +333,12 @@ class RelayManager:
         except KeyError:
             raise RelayError("Системная группа olcrtc отсутствует.") from None
 
-    def _config(self, room: Room, keys_path: Path) -> str:
+    def _config(self, room: Room, keys_path: Path, *, auth_token: str | None = None) -> str:
+        auth = {"provider": room.platform}
+        if auth_token:
+            auth["token"] = auth_token
         config = {
-            "mode": "srv", "auth": {"provider": room.platform}, "room": {"id": room.room_ref},
+            "mode": "srv", "auth": auth, "room": {"id": room.room_ref},
             "crypto": {"keys_file": str(keys_path)}, "net": {"transport": room.transport, "dns": DNS},
             "stats": {"listen": f"{LOOPBACK}:{room.stats_port}"},
         }
@@ -376,10 +376,10 @@ class RelayManager:
         if code:
             raise RelayError(f"systemctl {args[0]} завершился с кодом {code}.")
 
-    async def create_room(self, room: Room, secrets: list[str]) -> None:
+    async def create_room(self, room: Room, secrets: list[str], *, auth_token: str | None = None) -> None:
         ring = _normalize_ring(secrets)
         config_path, keys_path, unit_path = self._paths(room)
-        config = self._config(room, keys_path)
+        config = self._config(room, keys_path, auth_token=auth_token)
         state = await self.unit_state(room.unit)
         try:
             old_config = config_path.read_text() if config_path.exists() else None
@@ -402,8 +402,8 @@ class RelayManager:
         if state in RUNNING_STATES:
             await self._signal_reload(room)
 
-    async def start_room(self, room: Room, secrets: list[str]) -> None:
-        await self.create_room(room, secrets)
+    async def start_room(self, room: Room, secrets: list[str], *, auth_token: str | None = None) -> None:
+        await self.create_room(room, secrets, auth_token=auth_token)
 
     async def stop_room(self, room: Room) -> None:
         _, _, unit_path = self._paths(room)
@@ -516,8 +516,11 @@ class RelayManager:
             and "address already in use" in line for line in log.splitlines()
         ):
             return "Порт /stats занят."
-        if room.platform == "vkcalls" and re.search(r"\b(http|status|error)[ =:]+401\b", log):
-            return "VK отклонил гостевой вход (HTTP 401)."
+        if room.platform == "vkcalls":
+            if re.search(r"(api error 960|error_code[^0-9]*960|\bauth_token\b)", log):
+                return "VK отклонил вход — авторизуйте VK-аккаунт в боте."
+            if re.search(r"\b(http|status|error)[ =:]+401\b", log):
+                return "VK отклонил гостевой вход (HTTP 401)."
         if room.platform == "telemost" and re.search(r"\b(http|status|error)[ =:]+(401|403|404)\b", log):
             return "Телемост отклонил вход в комнату (ссылка устарела или закрыта)."
         if room.platform == "jitsi" and (

@@ -8,8 +8,14 @@ pytest.importorskip("aiogram")
 
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import EditMessageText, SendDocument, SendMessage
-from aiogram.types import Chat, Document, Message, Update
+from aiogram.methods import (
+    EditMessageCaption,
+    EditMessageText,
+    SendDocument,
+    SendMessage,
+    SendPhoto,
+)
+from aiogram.types import Chat, Document, Message, PhotoSize, Update
 
 OWNER = 42
 
@@ -36,8 +42,32 @@ class RecordingSession(BaseSession):
                 document=Document(file_id="file", file_unique_id="file"),
                 caption=method.caption,
                 reply_markup=method.reply_markup,
-            )
+            ).as_(bot)
             self.messages[message.message_id] = message
+            return message
+        if isinstance(method, SendPhoto):
+            message = Message(
+                message_id=len(self.requests) + 1000,
+                date=datetime.now(UTC),
+                chat=Chat(id=method.chat_id, type="private"),
+                photo=[PhotoSize(file_id="photo", file_unique_id="photo", width=200, height=200)],
+                caption=method.caption,
+                reply_markup=method.reply_markup,
+            ).as_(bot)
+            self.messages[message.message_id] = message
+            return message
+        if isinstance(method, EditMessageCaption):
+            message_id = getattr(method, "message_id", None) or len(self.requests) + 1000
+            message = Message(
+                message_id=message_id,
+                date=datetime.now(UTC),
+                chat=Chat(id=method.chat_id, type="private"),
+                photo=[PhotoSize(file_id="photo", file_unique_id="photo", width=200, height=200)],
+                caption=method.caption,
+                reply_markup=method.reply_markup,
+            ).as_(bot)
+            self.messages.pop(message_id, None)
+            self.messages[message_id] = message
             return message
         if isinstance(method, (SendMessage, EditMessageText)):
             message_id = getattr(method, "message_id", None) or len(self.requests) + 1000
@@ -47,7 +77,7 @@ class RecordingSession(BaseSession):
                 chat=Chat(id=method.chat_id, type="private"),
                 text=method.text,
                 reply_markup=method.reply_markup,
-            )
+            ).as_(bot)
             # The last entry represents the latest updated view, including edits to an older message.
             self.messages.pop(message_id, None)
             self.messages[message_id] = message

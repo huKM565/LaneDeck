@@ -177,6 +177,8 @@ def test_partial_room_batch_reports_one_error_and_does_not_replay_completed_room
         await chat.open("Комнаты")
         await chat.click("Добавить комнаты")
         await chat.click("VK Calls")
+        assert "LaneDeck Relay" in last(chat).text
+        await chat.click("🔗 Ссылки вручную")
         await chat.message("https://vk.ru/call/join/aaa\nhttps://vk.ru/call/join/bbb")
         await chat.message("Пачка")
         review = last(chat)
@@ -256,6 +258,8 @@ def test_room_wizard_skips_platform_when_filter_is_active(service):
         await chat.click("VK · 1")
         await chat.click("Добавить комнаты")
         assert "Выберите площадку" not in last(chat).text
+        assert "LaneDeck Relay" in last(chat).text
+        await chat.click("🔗 Ссылки вручную")
         assert "звонки VK" in last(chat).text
         await chat.message("https://vk.ru/call/join/bbb")
         await chat.message("Дубль")
