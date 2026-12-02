@@ -12,15 +12,23 @@ from hashlib import sha256
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from .models import Room, Settings, key_tag
 
 LOOPBACK = "127.0.0.1"
 DNS = "1.1.1.1:53"
 HTTP_TIMEOUT = 3
+TELEMOST_TIMEOUT = 10
+TELEMOST_HOST = "cloud-api.yandex.ru"
+TELEMOST_BASE = "/telemost_front/v2/telemost"
+TELEMOST_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:149.0) Gecko/20100101 Firefox/149.0"
+TELEMOST_CLIENT_VERSION = "196.1.0"
 SECRET = re.compile(r"[A-Fa-f0-9]{64}")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 VK_PATH = re.compile(r"/call/join/([A-Za-z0-9_-]+)/?")
+TELEMOST_PATH = re.compile(r"/j/([A-Za-z0-9_-]+)/?")
+SESSION_ID_COOKIE = re.compile(r"(?:^|;\s*)Session_id=[^;\s]+")
 OFFLINE_STATES = {"inactive", "failed", "missing"}
 RUNNING_STATES = {"active", "reloading"}
 
@@ -80,6 +88,50 @@ def _http_get(connection: HTTPConnection, route: str, *, read_body: bool = False
             return response.status, response.read() if read_body and response.status == 200 else b""
 
 
+def _http_request(
+    connection: HTTPConnection,
+    method: str,
+    route: str,
+    headers: dict[str, str],
+    body: bytes | None = None,
+) -> tuple[int, bytes]:
+    with closing(connection):
+        connection.request(method, route, body=body, headers=headers)
+        with connection.getresponse() as response:
+            return response.status, response.read()
+
+
+def normalize_telemost_cookie(raw: str) -> str:
+    value = (raw or "").strip()
+    if value.lower().startswith("cookie:"):
+        value = value[7:].strip()
+    if not value or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValueError("Кука должна быть одной строкой без переносов.")
+    if "=" not in value:
+        if any(char.isspace() for char in value):
+            raise ValueError("Некорректное значение Session_id.")
+        value = f"Session_id={value}"
+    elif not SESSION_ID_COOKIE.search(value):
+        raise ValueError("В куке не найден Session_id. Скопируйте значение Session_id с telemost.yandex.ru.")
+    return value
+
+
+def parse_telemost_url(raw: str) -> str:
+    value = (raw or "").strip()
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        raise ValueError("Укажите ссылку Телемоста вида https://telemost.yandex.ru/j/…") from None
+    match = TELEMOST_PATH.fullmatch(parsed.path)
+    if (
+        parsed.scheme == "https" and parsed.netloc in {"telemost.yandex.ru", "telemost.yandex.com"}
+        and "?" not in value and "#" not in value and not any(char.isspace() for char in value)
+        and match
+    ):
+        return f"https://telemost.yandex.ru/j/{match[1]}"
+    raise ValueError("Укажите ссылку Телемоста вида https://telemost.yandex.ru/j/…")
+
+
 async def _run_command(*args: str, timeout: float) -> tuple[int, str]:
     try:
         process = await asyncio.create_subprocess_exec(
@@ -109,6 +161,9 @@ class RelayManager:
         relay_gid: int | None = None,
         reload_timeout: float = 15,
         reload_poll_interval: float = 0.25,
+        telemost_host: str = TELEMOST_HOST,
+        telemost_port: int | None = None,
+        telemost_https: bool = True,
     ):
         self.settings = settings
         self.systemctl = systemctl
@@ -116,6 +171,9 @@ class RelayManager:
         self.relay_gid = relay_gid
         self.reload_timeout = reload_timeout
         self.reload_poll_interval = reload_poll_interval
+        self.telemost_host = telemost_host
+        self.telemost_port = telemost_port
+        self.telemost_https = telemost_https
 
     def allocate_port(self, reserved: set[int]) -> int:
         unavailable = reserved | ({10000, 10002} if self.settings.bonding else set())
@@ -141,7 +199,7 @@ class RelayManager:
                 raise StatsPortConflict("Порт /stats занят.") from None
             raise RelayError("Не удалось проверить порт /stats.") from None
 
-    async def room_reference(self, platform: str, reference: str | None) -> str:
+    async def room_reference(self, platform: str, reference: str | None, *, telemost_cookie: str | None = None) -> str:
         if platform == "vkcalls":
             raw = (reference or "").strip()
             try:
@@ -156,9 +214,83 @@ class RelayManager:
             ):
                 return f"https://{parsed.netloc}/call/join/{match[1]}"
             raise ValueError("Укажите ссылку VK Calls вида https://vk.ru/call/join/…")
+        if platform == "telemost":
+            if (reference or "").strip():
+                return parse_telemost_url(reference or "")
+            if not telemost_cookie:
+                raise ValueError("Сначала задайте куку Session_id для Телемоста.")
+            return await self._telemost_create(telemost_cookie)
         if platform == "jitsi":
             return await self._jitsi_reference(reference)
         raise ValueError("Неизвестная платформа.")
+
+    def _telemost_connection(self) -> HTTPConnection:
+        if self.telemost_https:
+            return HTTPSConnection(self.telemost_host, self.telemost_port, timeout=TELEMOST_TIMEOUT)
+        return HTTPConnection(self.telemost_host, self.telemost_port, timeout=TELEMOST_TIMEOUT)
+
+    @staticmethod
+    def _telemost_headers(cookie: str, uid: str | None = None) -> dict[str, str]:
+        headers = {
+            "Cookie": cookie,
+            "User-Agent": TELEMOST_UA,
+            "Accept": "application/json, */*",
+            "Content-Type": "application/json",
+            "Origin": "https://telemost.yandex.ru",
+            "Referer": "https://telemost.yandex.ru/",
+            "Client-Instance-Id": str(uuid4()),
+            "Idempotency-Key": str(uuid4()),
+            "X-Telemost-Client-Version": TELEMOST_CLIENT_VERSION,
+        }
+        if uid:
+            headers["X-Uid"] = uid
+        return headers
+
+    async def _telemost_json(self, method: str, route: str, cookie: str, uid: str | None = None, body: bytes | None = None) -> dict:
+        headers = self._telemost_headers(cookie, uid)
+        try:
+            status, payload = await asyncio.wait_for(
+                asyncio.to_thread(_http_request, self._telemost_connection(), method, route, headers, body),
+                TELEMOST_TIMEOUT,
+            )
+        except (OSError, HTTPException, TimeoutError, ValueError):
+            raise RelayError("Яндекс Телемост не ответил на запрос.") from None
+        if status in (401, 403):
+            raise RelayError(f"Яндекс отклонил куку (HTTP {status}). Обновите Session_id.")
+        if status == 429:
+            raise RelayError("Яндекс ограничил запросы (HTTP 429). Подождите немного.")
+        if not 200 <= status < 300:
+            raise RelayError(f"Яндекс Телемост ответил HTTP {status}.")
+        try:
+            data = json.loads(payload)
+        except ValueError:
+            raise RelayError("Яндекс вернул капчу или некорректный ответ. Обновите Session_id.") from None
+        if not isinstance(data, dict):
+            raise RelayError("Яндекс Телемост вернул некорректные данные.")
+        return data
+
+    async def telemost_uid(self, cookie: str) -> str:
+        normalized = normalize_telemost_cookie(cookie)
+        data = await self._telemost_json("GET", f"{TELEMOST_BASE}/users/me", normalized)
+        uid = str(data.get("uid") or data.get("id") or "").strip()
+        if not uid:
+            raise RelayError("Яндекс не вернул uid. Проверьте куку Session_id.")
+        return uid
+
+    async def _telemost_create(self, cookie: str) -> str:
+        normalized = normalize_telemost_cookie(cookie)
+        uid = await self.telemost_uid(normalized)
+        data = await self._telemost_json(
+            "POST",
+            f"{TELEMOST_BASE}/conferences?next_gen_media_platform_allowed=true",
+            normalized,
+            uid=uid,
+            body=b"{}",
+        )
+        raw_uri = str(data.get("uri") or data.get("join_url") or data.get("url") or "").strip()
+        if not raw_uri:
+            raise RelayError("Яндекс Телемост не вернул ссылку на встречу.")
+        return parse_telemost_url(raw_uri)
 
     async def _jitsi_reference(self, reference: str | None) -> str:
         configured = tuple(base.strip().rstrip("/") for base in self.settings.jitsi)
@@ -215,7 +347,7 @@ class RelayManager:
         return _json_yaml(config)
 
     def _unit(self, room: Room, config_path: Path) -> str:
-        restart_seconds = 300 if room.platform == "vkcalls" else 30
+        restart_seconds = 300 if room.platform in ("vkcalls", "telemost") else 30
         return (
             "[Unit]\n"
             f"Description=olcRTC room {room.slug}\n"
@@ -386,6 +518,8 @@ class RelayManager:
             return "Порт /stats занят."
         if room.platform == "vkcalls" and re.search(r"\b(http|status|error)[ =:]+401\b", log):
             return "VK отклонил гостевой вход (HTTP 401)."
+        if room.platform == "telemost" and re.search(r"\b(http|status|error)[ =:]+(401|403|404)\b", log):
+            return "Телемост отклонил вход в комнату (ссылка устарела или закрыта)."
         if room.platform == "jitsi" and (
             re.search(r"\b(http|status)[ =:]+(401|403)\b", log)
             or any(reason in log for reason in ("not-authorized", "registration-required", "login required"))

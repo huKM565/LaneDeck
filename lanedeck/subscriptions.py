@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 from .models import Room
 
-PROVIDERS = {"jitsi": "Jitsi", "vkcalls": "VK Calls"}
+PROVIDERS = {"jitsi": "Jitsi", "telemost": "Телемост", "vkcalls": "VK Calls"}
 
 
 def instance_tag(reference: str) -> str:

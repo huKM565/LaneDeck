@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from aiogram import F
 from aiogram.exceptions import TelegramAPIError
 
-from .relay import VK_PATH
+from .relay import VK_PATH, parse_telemost_url
 from .service import clean_name, memory_warning
 from .telegram_common import (
     PLATFORMS,
@@ -26,7 +26,15 @@ from .telegram_common import (
 
 LOG = logging.getLogger(__name__)
 
-STEPS = (RoomSetup.platform, RoomSetup.count, RoomSetup.vk_link, RoomSetup.name, RoomSetup.review)
+STEPS = (
+    RoomSetup.platform,
+    RoomSetup.count,
+    RoomSetup.vk_link,
+    RoomSetup.telemost_cookie,
+    RoomSetup.telemost_link,
+    RoomSetup.name,
+    RoomSetup.review,
+)
 
 
 class RoomWizard:
@@ -39,13 +47,17 @@ class RoomWizard:
 
     def options(self):
         instances = getattr(getattr(self.service, "settings", None), "jitsi", ()) or ()
-        return [("jitsi", base) for base in instances] + [("vkcalls", None)]
+        return [("jitsi", base) for base in instances] + [("telemost", None), ("vkcalls", None)]
+
+    def _has_telemost_cookie(self) -> bool:
+        checker = getattr(self.service, "has_telemost_cookie", None)
+        return bool(checker()) if callable(checker) else False
 
     async def start(self, event, state, key_draft=None, platform_hint: str | None = None) -> None:
         await self.ui.begin(state, RoomSetup.platform, key_draft=key_draft, name="", count=1, reference=None)
         options = self.options()
-        if platform_hint == "vkcalls":
-            await self.after_platform(event, state, "vkcalls", None)
+        if platform_hint in ("vkcalls", "telemost"):
+            await self.after_platform(event, state, platform_hint, None)
         elif platform_hint == "jitsi" and len([o for o in options if o[0] == "jitsi"]) == 1:
             await self.after_platform(event, state, "jitsi", options[0][1])
         else:
@@ -55,6 +67,11 @@ class RoomWizard:
         await state.update_data(platform=platform, count=1, reference=reference)
         if platform == "jitsi":
             await self.count(event, state)
+        elif platform == "telemost":
+            if self._has_telemost_cookie():
+                await self.count(event, state)
+            else:
+                await self.telemost_cookie(event, state)
         else:
             await self.links(event, state, platform)
 
@@ -86,9 +103,16 @@ class RoomWizard:
         data = await state.get_data()
         rows = [[button(str(count), "rw_count", count, token=data["token"]) for count in choices]
                 for choices in ((1, 4, 8), (12, 16, 20))]
-        place = instance_tag(data["reference"]) if data.get("reference") else "Jitsi"
-        await render(event, f"🎥 <b>{place}</b>\n\nСколько комнат создать? Выберите число или напишите своё — от 1 до 20.",
-                     rows + self.controls(data, RoomSetup.count))
+        if data.get("platform") == "telemost":
+            rows.append([
+                button("🍪 Сменить куку", "rw_tm_cookie", token=data["token"]),
+                button("🔗 Ссылки вручную", "rw_tm_links", token=data["token"]),
+            ])
+            text = "🎥 <b>Телемост</b>\n\nСколько комнат сгенерировать? Выберите число или напишите своё — от 1 до 20."
+        else:
+            place = instance_tag(data["reference"]) if data.get("reference") else "Jitsi"
+            text = f"🎥 <b>{place}</b>\n\nСколько комнат создать? Выберите число или напишите своё — от 1 до 20."
+        await render(event, text, rows + self.controls(data, RoomSetup.count))
 
     async def count_input(self, event, state) -> None:
         try:
@@ -103,7 +127,10 @@ class RoomWizard:
         data = await state.get_data()
         if data.get("platform") == "jitsi" and not data.get("reference"):
             raise ValueError("В настройках сервера нет инстансов Jitsi.")
-        await state.update_data(count=count)
+        if data.get("platform") == "telemost":
+            await state.update_data(count=count, reference=None)
+        else:
+            await state.update_data(count=count)
         await self.name(event, state)
 
     async def links(self, event, state, platform: str) -> None:
@@ -111,6 +138,46 @@ class RoomWizard:
         await state.set_state(step)
         data = await state.get_data()
         await render(event, f"🎥 <b>{PLATFORMS[platform]}</b>\n\nПришлите ссылки на готовые звонки VK — по одной на строку. Можно добавить от 1 до 20 за раз.", self.controls(data, step))
+
+    async def telemost_cookie(self, event, state) -> None:
+        step = RoomSetup.telemost_cookie
+        await state.set_state(step)
+        data = await state.get_data()
+        status = "Кука уже сохранена — можно заменить новой.\n\n" if self._has_telemost_cookie() else ""
+        text = (
+            "🍪 <b>Кука Яндекс Телемоста</b>\n\n"
+            f"{status}"
+            "Откройте <code>telemost.yandex.ru</code> под любым Яндекс-аккаунтом → F12 → Application → Cookies → "
+            "скопируйте значение <code>Session_id</code> (или всю строку <code>Cookie</code>) и пришлите сообщением.\n\n"
+            "Сообщение с кукой бот сразу удалит из чата."
+        )
+        rows = [[button("🔗 Вставить ссылки вручную", "rw_tm_links", token=data["token"])]]
+        await render(event, text, rows + self.controls(data, step))
+
+    async def telemost_cookie_input(self, event, state) -> None:
+        raw = event.text
+        with suppress(TelegramAPIError):
+            await event.delete()
+        await self.service.set_telemost_cookie(raw)
+        await state.update_data(reference=None)
+        await self.count(event, state)
+
+    async def telemost_links(self, event, state) -> None:
+        step = RoomSetup.telemost_link
+        await state.set_state(step)
+        data = await state.get_data()
+        text = "🎥 <b>Телемост</b>\n\nПришлите ссылки на готовые встречи вида <code>https://telemost.yandex.ru/j/…</code> — по одной на строку (от 1 до 20)."
+        await render(event, text, self.controls(data, step))
+
+    async def telemost_link_input(self, event, state) -> None:
+        raw_lines = [line.strip() for line in event.text.splitlines() if line.strip()]
+        if not 1 <= len(raw_lines) <= 20:
+            raise ValueError("Пришлите от 1 до 20 ссылок — по одной на строку.")
+        links = [parse_telemost_url(line) for line in raw_lines]
+        if len(set(links)) != len(links):
+            raise ValueError("Ссылки повторяются. Оставьте каждую встречу один раз.")
+        await state.update_data(reference=links if len(links) > 1 else links[0], count=len(links))
+        await self.name(event, state)
 
     async def vk_input(self, event, state) -> None:
         links = [line.strip() for line in event.text.splitlines() if line.strip()]
@@ -163,6 +230,8 @@ class RoomWizard:
         last_update = asyncio.get_running_loop().time()
         try:
             for index in range(data["count"]):
+                if index > 0 and data["platform"] == "telemost" and not data.get("reference"):
+                    await asyncio.sleep(0.3)
                 name = f"{data['name']}-{index + 1}" if data["name"] and data["count"] > 1 else data["name"]
                 reference = data["reference"][index] if isinstance(data["reference"], list) else data["reference"]
                 created.append(await self.service.create_room(name, data["platform"], reference))
@@ -209,8 +278,20 @@ class RoomWizard:
                 await self.name(event, state)
             elif current == RoomSetup.name.state and data["platform"] == "jitsi":
                 await self.count(event, state)
+            elif current == RoomSetup.name.state and data["platform"] == "telemost":
+                if data.get("reference"):
+                    await self.telemost_links(event, state)
+                else:
+                    await self.count(event, state)
             elif current == RoomSetup.name.state:
                 await self.links(event, state, data["platform"])
+            elif current == RoomSetup.telemost_cookie.state and self._has_telemost_cookie():
+                await self.count(event, state)
+            elif current == RoomSetup.telemost_link.state:
+                if self._has_telemost_cookie():
+                    await self.count(event, state)
+                else:
+                    await self.telemost_cookie(event, state)
             else:
                 await self.platforms(event, state)
         elif action == "rw_platform":
@@ -219,6 +300,14 @@ class RoomWizard:
                 raise ValueError("Площадка недоступна.")
             platform, base = options[callback_data.target]
             await self.after_platform(event, state, platform, base)
+        elif action == "rw_tm_cookie":
+            if current != RoomSetup.count.state or data.get("platform") != "telemost":
+                raise ValueError("Кнопка устарела. Продолжите с текущего шага.")
+            await self.telemost_cookie(event, state)
+        elif action == "rw_tm_links":
+            if current not in (RoomSetup.count.state, RoomSetup.telemost_cookie.state) or data.get("platform") != "telemost":
+                raise ValueError("Кнопка устарела. Продолжите с текущего шага.")
+            await self.telemost_links(event, state)
         elif action == "rw_count":
             await self.select_count(event, state, callback_data.target)
         elif action == "rw_default":

@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 from .models import AccessKey, Room, Settings, Traffic
-from .relay import RelayError, StatsPortConflict
+from .relay import RelayError, StatsPortConflict, normalize_telemost_cookie
 from .store import Store
 from .subscriptions import PROVIDERS, render
 
@@ -57,13 +57,33 @@ class Service:
     def get_room(self, room_id: int) -> Room:
         return self.store.room(room_id)
 
+    def has_telemost_cookie(self) -> bool:
+        return bool(self.store.telemost_cookie())
+
+    async def set_telemost_cookie(self, raw: str) -> str:
+        cookie = normalize_telemost_cookie(raw)
+        uid = ""
+        if hasattr(self.relay, "telemost_uid"):
+            uid = await self.relay.telemost_uid(cookie)
+        self.store.set_telemost_cookie(cookie)
+        return uid
+
+    def clear_telemost_cookie(self) -> None:
+        self.store.set_telemost_cookie(None)
+
     async def create_room(self, name: str, platform: str, reference: str | None) -> Room:
         name = clean_name(name)
         if platform not in PROVIDERS:
             raise ValueError("Провайдер не поддерживается.")
-        room_ref = await self.relay.room_reference(platform, reference)
+        if platform == "telemost" and not (reference or "").strip():
+            cookie = self.store.telemost_cookie()
+            if not cookie:
+                raise ValueError("Сначала задайте куку Session_id для Телемоста.")
+            room_ref = await self.relay.room_reference(platform, None, telemost_cookie=cookie)
+        else:
+            room_ref = await self.relay.room_reference(platform, reference)
         slug = f"{platform}-{secrets.token_hex(16)}"
-        transport = "vp8channel" if platform == "vkcalls" else "datachannel"
+        transport = "vp8channel" if platform in ("vkcalls", "telemost") else "datachannel"
         port = self.relay.allocate_port(self.store.reserved_ports())
         room = self.store.add_room(slug, name or f"Встреча {secrets.token_hex(3)}", platform, room_ref, transport, port)
         await self._reconcile_room(room.id)

@@ -124,6 +124,20 @@ class Store:
     def master_secret(self) -> str:
         return self.db.execute("SELECT value FROM meta WHERE name = 'master_secret'").fetchone()[0]
 
+    def telemost_cookie(self) -> str:
+        row = self.db.execute("SELECT value FROM meta WHERE name = 'telemost_cookie'").fetchone()
+        return row[0] if row else ""
+
+    def set_telemost_cookie(self, value: str | None) -> None:
+        with self.db:
+            if value:
+                self.db.execute(
+                    "INSERT INTO meta VALUES ('telemost_cookie', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                    (value,),
+                )
+            else:
+                self.db.execute("DELETE FROM meta WHERE name = 'telemost_cookie'")
+
     def rooms(self) -> list[Room]:
         return [to_room(row) for row in self.db.execute("SELECT * FROM rooms WHERE deleted = 0 ORDER BY id")]
 
