@@ -42,12 +42,14 @@ class FakeVkWorld:
         self.otp_validated = False
         self.require_otp = False
         self.expected_otp = "892510"
+        self.calls_start_failures = 0
         self.expired_tokens: set[str] = set()
         self.active_access_token = "vk1.a.qr_initial_token"
         self.refreshed_access_token = "vk1.a.refreshed_token"
         self.api_calls: list[tuple[str, dict]] = []
         self.ok_calls: list[tuple[str, dict]] = []
         self.ws_peers: dict[str, list[web.WebSocketResponse]] = {}
+        self.ws_queries: list[dict[str, str]] = []
         self.runner: web.AppRunner | None = None
         self.base_url = ""
         self.host_port = ""
@@ -77,6 +79,7 @@ class FakeVkWorld:
             ok_base=self.base_url,
             timeout=5.0,
             flip_timeout=3.0,
+            retry_delay=0.01,
         )
 
     async def _handle_api(self, request: web.Request) -> web.Response:
@@ -152,6 +155,9 @@ class FakeVkWorld:
             })
 
         if method == "calls.start":
+            if self.calls_start_failures > 0:
+                self.calls_start_failures -= 1
+                return web.json_response({"error": {"error_code": 10, "error_msg": "Internal server error"}})
             self.next_call += 1
             return web.json_response({"response": {"join_link": f"https://vk.ru/call/join/room{self.next_call}"}})
 
@@ -194,6 +200,7 @@ class FakeVkWorld:
 
     async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         link_id = request.match_info["link_id"]
+        self.ws_queries.append(dict(request.query))
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         peers = self.ws_peers.setdefault(link_id, [])
@@ -472,6 +479,20 @@ class VkCallsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Сколько комнат сгенерировать", list(chat.session.messages.values())[-1].text)
             finally:
                 store.close()
+
+    async def test_calls_start_retries_internal_server_error_and_sends_signaling_params(self) -> None:
+        client = self.world.client()
+        auth = await client.setup_account(self.world.active_access_token, {"remixdsid": "dsid_val_1"})
+        self.world.calls_start_failures = 2
+        join_link, _ = await client.create_call_and_flip(auth)
+        self.assertEqual(join_link, "https://vk.ru/call/join/room1")
+        self.assertEqual(self.world.calls_start_failures, 0)
+        self.assertEqual(len(self.world.ws_queries), 3)
+        for query in self.world.ws_queries:
+            self.assertEqual(query.get("platform"), "WEB")
+            self.assertEqual(query.get("tgt"), "join")
+            self.assertEqual(query.get("capabilities"), "2F7F")
+            self.assertEqual(query.get("clientType"), "VK")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import logging
 import re
 import secrets
 from contextlib import suppress
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 import aiohttp
@@ -82,6 +82,23 @@ def parse_vk_call_url(raw: str) -> str:
     raise ValueError("Укажите ссылку VK Calls вида https://vk.ru/call/join/…")
 
 
+def _signaling_url(endpoint: str) -> str:
+    parsed = urlsplit(endpoint)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query.update(
+        {
+            "platform": "WEB",
+            "appVersion": "1.1",
+            "version": "5",
+            "device": "browser",
+            "capabilities": "2F7F",
+            "clientType": "VK",
+            "tgt": "join",
+        }
+    )
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment))
+
+
 def _extract_server_call_token(server_token: str) -> str:
     if server_token.startswith("cuid:"):
         parts = server_token.split(":", 2)
@@ -110,12 +127,14 @@ class VkClient:
         ok_base: str = "https://calls.okcdn.ru",
         timeout: float = 15.0,
         flip_timeout: float = 8.0,
+        retry_delay: float = 1.5,
     ):
         self.api_base = api_base.rstrip("/")
         self.login_base = login_base.rstrip("/")
         self.ok_base = ok_base.rstrip("/")
         self.timeout = timeout
         self.flip_timeout = flip_timeout
+        self.retry_delay = retry_delay
 
     def _client_timeout(self) -> aiohttp.ClientTimeout:
         return aiohttp.ClientTimeout(total=self.timeout)
@@ -450,26 +469,29 @@ class VkClient:
             else:
                 raise VkError("Для автогенерации комнат нужен вход в VK (по QR или через vk1.a-токен).")
 
+        started = None
+        refreshed = False
         async with aiohttp.ClientSession(timeout=self._client_timeout()) as session:
-            try:
-                started = await self._api(
-                    session,
-                    "calls.start",
-                    {"access_token": str(current["access_token"])},
-                    version=VK_CALLS_API_VERSION,
-                )
-            except VkApiError as exc:
-                if exc.code == 5 and current.get("cookies"):
-                    current = await self._refresh_auth(current)
+            for attempt in range(1, 4):
+                try:
                     started = await self._api(
                         session,
                         "calls.start",
                         {"access_token": str(current["access_token"])},
                         version=VK_CALLS_API_VERSION,
                     )
-                elif exc.code == 5:
-                    raise VkError("Токен VK истёк. Войдите в VK заново.") from None
-                else:
+                    break
+                except VkApiError as exc:
+                    if exc.code == 5 and current.get("cookies") and not refreshed:
+                        refreshed = True
+                        current = await self._refresh_auth(current)
+                        continue
+                    if exc.code == 5:
+                        raise VkError("Токен VK истёк. Войдите в VK заново.") from None
+                    transient = exc.code in (1, 6, 10) or "internal server error" in str(exc).lower()
+                    if transient and attempt < 3:
+                        await asyncio.sleep(self.retry_delay * attempt)
+                        continue
                     raise
 
         if not isinstance(started, dict) or not started.get("join_link"):
@@ -573,8 +595,15 @@ class VkClient:
             )
             sockets: list[aiohttp.ClientWebSocketResponse] = []
             try:
+                ws_headers = {
+                    "Origin": "https://vk.com",
+                    "Referer": "https://vk.com/",
+                    "User-Agent": VK_UA,
+                }
                 sockets = list(
-                    await asyncio.gather(*(session.ws_connect(ep, heartbeat=None) for ep in endpoints))
+                    await asyncio.gather(
+                        *(session.ws_connect(_signaling_url(ep), headers=ws_headers, heartbeat=None) for ep in endpoints)
+                    )
                 )
                 stop_event = asyncio.Event()
 
@@ -592,7 +621,13 @@ class VkClient:
                             payload = json.loads(msg.data)
                         except ValueError:
                             continue
-                        if isinstance(payload, dict) and payload.get("topology") == "SERVER":
+                        if isinstance(payload, dict) and (
+                            payload.get("topology") == "SERVER"
+                            or (
+                                isinstance(payload.get("conversation"), dict)
+                                and payload["conversation"].get("topology") == "SERVER"
+                            )
+                        ):
                             stop_event.set()
                             return
 
